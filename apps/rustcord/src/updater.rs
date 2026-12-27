@@ -1583,8 +1583,10 @@ mod tests {
         }
         assert!(urls.contains(&"https://github.com/roulettegun/AirCord/releases/download/v0.5.0/AirCord-0.5.0-macos-universal.dmg"));
         let mac_arch = if cfg!(target_arch = "aarch64") { "arm64" } else { "x86_64" };
-        assert!(urls.contains(&format!("https://github.com/roulettegun/AirCord/releases/download/v0.5.0/AirCord-Mac-0.5.0-{mac_arch}.zip").as_str()));
-        assert!(urls.contains(&format!("https://github.com/roulettegun/AirCord/releases/download/v0.5.0/AirCord-Mac-0.5.0-{mac_arch}.zip.sha256").as_str()));
+        for ext in ["dmg", "zip"] {
+            assert!(urls.contains(&format!("https://github.com/roulettegun/AirCord/releases/download/v0.5.0/AirCord-0.5.0-{mac_arch}.{ext}").as_str()));
+            assert!(urls.contains(&format!("https://github.com/roulettegun/AirCord/releases/download/v0.5.0/AirCord-0.5.0-{mac_arch}.{ext}.sha256").as_str()));
+        }
         // (Not redirected: no tag, no release.)
         assert!(release_at("https://github.com/roulettegun/AirCord/releases/latest").is_none());
         assert!(release_at("https://example.com/releases/tag/v9").is_none());
