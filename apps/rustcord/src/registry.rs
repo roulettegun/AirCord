@@ -25,8 +25,8 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{OnceLock, RwLock};
-use std::time::Duration;
+use std::sync::{Mutex, OnceLock, RwLock};
+use std::time::{Duration, Instant};
 
 /// The service's address, given when AirCord is built: the
 /// `RUSTCORD_REGISTRY_URL` environment variable (`server/README.md`).
@@ -36,9 +36,13 @@ const BUILT_IN_URL: Option<&str> = option_env!("RUSTCORD_REGISTRY_URL");
 /// AirCord badges across all installed clients without requiring a rebuild.
 const REMOTE_CONFIG_URL: &str = "https://roulettegun.github.io/AirCord/registry.json";
 
-/// Discovered remote registry URL (populated once asynchronously on startup).
+/// How long to wait before re-checking `REMOTE_CONFIG_URL` when no URL was
+/// configured yet or a transient network error occurred at startup.
+const DISCOVERY_RETRY: Duration = Duration::from_secs(60);
+
+/// Discovered remote registry URL (populated asynchronously on startup).
 static DISCOVERED_URL: OnceLock<RwLock<Option<String>>> = OnceLock::new();
-static DISCOVERY_DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static LAST_DISCOVERY_TRY: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
 
 /// Seconds between hellos, and how long an answer about someone is kept before
 /// asking again, until the service says otherwise (`every` in its answers).
@@ -59,6 +63,16 @@ pub fn url() -> Option<String> {
     allowed(url).then(|| url.to_string())
 }
 
+/// Whether a lookup should be dispatched right now: true when a registry URL is
+/// already known OR remote discovery hasn't been ruled out within `DISCOVERY_RETRY`.
+pub fn should_try_lookup() -> bool {
+    if url().is_some() {
+        return true;
+    }
+    let last = LAST_DISCOVERY_TRY.get_or_init(|| Mutex::new(None));
+    last.lock().ok().is_none_or(|g| g.is_none_or(|t| t.elapsed() >= DISCOVERY_RETRY))
+}
+
 /// Parse a `registry.json` payload (`{"url": "https://..."}`) and validate it.
 fn parse_remote_config(bytes: &[u8]) -> Option<String> {
     let v: Value = serde_json::from_slice(bytes).ok()?;
@@ -66,29 +80,38 @@ fn parse_remote_config(bytes: &[u8]) -> Option<String> {
     allowed(raw).then(|| raw.to_string())
 }
 
-/// Resolve the registry URL, querying `REMOTE_CONFIG_URL` once in the
-/// background if no env/compile-time URL is set.
+/// Resolve the registry URL, querying `REMOTE_CONFIG_URL` (with a 60s retry
+/// cooldown on failure or empty config) if no env/compile-time URL is set.
 async fn resolve_url(client: &reqwest::Client) -> Option<String> {
     if let Some(u) = url() {
         return Some(u);
     }
-    if DISCOVERY_DONE.swap(true, std::sync::atomic::Ordering::AcqRel) {
-        return url();
+    let slot = LAST_DISCOVERY_TRY.get_or_init(|| Mutex::new(None));
+    {
+        let Ok(mut guard) = slot.lock() else { return None };
+        if guard.is_some_and(|t| t.elapsed() < DISCOVERY_RETRY) {
+            return url();
+        }
+        *guard = Some(Instant::now());
     }
-    if let Ok(resp) = client.get(REMOTE_CONFIG_URL).send().await {
-        if resp.status().is_success() {
+    match client.get(REMOTE_CONFIG_URL).header("cache-control", "no-cache").send().await {
+        Ok(resp) if resp.status().is_success() => {
             if let Ok(bytes) = resp.bytes().await {
                 if bytes.len() <= 4096 {
                     if let Some(found) = parse_remote_config(&bytes) {
-                        let slot = DISCOVERED_URL.get_or_init(|| RwLock::new(None));
-                        if let Ok(mut w) = slot.write() {
+                        let discovered = DISCOVERED_URL.get_or_init(|| RwLock::new(None));
+                        if let Ok(mut w) = discovered.write() {
                             *w = Some(found.clone());
                         }
+                        log::info!("registry: discovered live badge server ({found})");
                         return Some(found);
                     }
+                    log::info!("registry: remote registry.json has no live URL configured yet");
                 }
             }
         }
+        Ok(resp) => log::warn!("registry: remote config returned HTTP {}", resp.status()),
+        Err(e) => log::warn!("registry: couldn't reach remote config: {e}"),
     }
     None
 }
@@ -332,15 +355,28 @@ pub async fn run(em: Emitter, me: Id, share: bool) {
             return;
         }
     };
-    let Some(base) = resolve_url(&client).await else { return };
     let secret = secret(me);
     let mut failures = 0u32;
     let mut wait_secs = DEFAULT_EVERY;
+    let mut announced = false;
     loop {
+        let Some(base) = resolve_url(&client).await else {
+            if !share {
+                return;
+            }
+            // Retry discovery periodically in case registry.json goes live or
+            // startup happened before network connectivity came up.
+            tokio::time::sleep(DISCOVERY_RETRY).await;
+            continue;
+        };
         match hello(&client, &base, me, secret.as_deref(), share).await {
             Ok(a) => {
                 failures = 0;
                 wait_secs = every(a.every);
+                if !announced {
+                    announced = true;
+                    log::info!("registry: registered AirCord badge (every={wait_secs}s)");
+                }
                 em.emit(Event::Registry(a));
             }
             Err(e) => {

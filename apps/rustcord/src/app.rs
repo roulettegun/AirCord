@@ -2589,6 +2589,7 @@ impl RustCord {
             }
             Event::Registry(answer) => {
                 let at = now_ms() / 1000;
+                let had_me = self.store.me_id().is_some_and(|me| self.registry.contains_key(&me));
                 self.registry_unsaved.get_or_insert_with(Instant::now);
                 if answer.every.is_some() {
                     self.registry_every = crate::registry::every(answer.every);
@@ -2599,6 +2600,11 @@ impl RustCord {
                         continue;
                     }
                     self.registry.insert(user, (row, answer.now, at));
+                }
+                // Once the first registry hello lands (including after async
+                // remote discovery), allow immediate lookup of visible users.
+                if !had_me && self.store.me_id().is_some_and(|me| self.registry.contains_key(&me)) {
+                    self.registry_asked.clear();
                 }
             }
             Event::CachedReady(v) => {
@@ -4134,7 +4140,7 @@ impl RustCord {
         let mut wanted: Vec<Id> = std::mem::take(&mut *self.registry_wanted.borrow_mut());
         // With "Show that I use AirCord" off, AirCord doesn't contact the
         // registry at all: no lookups either (they'd tell it whose profiles you open).
-        if wanted.is_empty() || self.registry_for.is_none() || !self.prefs.aircord_badge || !(self.demo || crate::registry::url().is_some()) {
+        if wanted.is_empty() || self.registry_for.is_none() || !self.prefs.aircord_badge || !(self.demo || crate::registry::should_try_lookup()) {
             return;
         }
         wanted.sort_unstable();
