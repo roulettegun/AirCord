@@ -4107,6 +4107,25 @@ impl RustCord {
     ///
     /// For the logged-in user themselves, always returns a membership when
     /// `aircord_badge` is enabled so their own AirCord badge renders immediately.
+    /// Same as [`Self::rustcord_member`], placing `user` at the front of the
+    /// lookup queue (used by open profile cards so clicked profiles never wait
+    /// behind 50 member-list rows).
+    pub fn rustcord_member_priority(&self, user: Id) -> Option<crate::registry::Membership> {
+        if !self.prefs.aircord_badge {
+            return None;
+        }
+        let local = now_ms() / 1000;
+        let known = self.registry.get(&user);
+        let fresh = known.is_some_and(|(row, _, at)| {
+            let ttl = if row.is_some() { self.registry_every } else { 15 };
+            local.saturating_sub(*at) < ttl
+        });
+        if !fresh {
+            self.registry_wanted.borrow_mut().insert(0, user);
+        }
+        self.rustcord_member_cached(user, local)
+    }
+
     pub fn rustcord_member(&self, user: Id) -> Option<crate::registry::Membership> {
         if !self.prefs.aircord_badge {
             return None;
@@ -4116,7 +4135,11 @@ impl RustCord {
         if !known.is_some_and(|(row, _, at)| local.saturating_sub(*at) < crate::registry::fresh_for(row.is_some(), self.registry_every)) {
             self.registry_wanted.borrow_mut().push(user);
         }
-        if let Some((Some((joined, seen)), then, at)) = known {
+        self.rustcord_member_cached(user, local)
+    }
+
+    fn rustcord_member_cached(&self, user: Id, local: u64) -> Option<crate::registry::Membership> {
+        if let Some((Some((joined, seen)), then, at)) = self.registry.get(&user) {
             // The service's clock, carried forward by how long ago it answered.
             let now = then.saturating_add(local.saturating_sub(*at));
             let online = if self.store.me_id() == Some(user) {
@@ -4134,22 +4157,31 @@ impl RustCord {
     }
 
     /// Ask the registry about the users whose badge was wanted this frame
-    /// (each at most once in 5 minutes, answered or not: an open profile
-    /// whose lookup failed would otherwise be asked about every minute).
+    /// (preserving priority order so clicked profiles are always checked first).
     pub fn fetch_wanted_registry(&mut self) {
-        let mut wanted: Vec<Id> = std::mem::take(&mut *self.registry_wanted.borrow_mut());
+        let raw: Vec<Id> = std::mem::take(&mut *self.registry_wanted.borrow_mut());
         // With "Show that I use AirCord" off, AirCord doesn't contact the
         // registry at all: no lookups either (they'd tell it whose profiles you open).
-        if wanted.is_empty() || self.registry_for.is_none() || !self.prefs.aircord_badge || !(self.demo || crate::registry::should_try_lookup()) {
+        if raw.is_empty() || self.registry_for.is_none() || !self.prefs.aircord_badge || !(self.demo || crate::registry::should_try_lookup()) {
             return;
         }
-        wanted.sort_unstable();
-        wanted.dedup();
-        wanted.retain(|u| !self.registry_asked.get(u).is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(300)));
+        let mut seen = std::collections::HashSet::with_capacity(raw.len());
+        let mut wanted = Vec::with_capacity(raw.len().min(crate::registry::MAX_LOOKUP));
+        for u in raw {
+            if !seen.insert(u) {
+                continue;
+            }
+            if self.registry_asked.get(&u).is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(30)) {
+                continue;
+            }
+            wanted.push(u);
+            if wanted.len() == crate::registry::MAX_LOOKUP {
+                break;
+            }
+        }
         if wanted.is_empty() {
             return;
         }
-        wanted.truncate(crate::registry::MAX_LOOKUP);
         let now = Instant::now();
         self.registry_asked.extend(wanted.iter().map(|u| (*u, now)));
         self.backend.send(Command::RegistryLookup(wanted));

@@ -161,7 +161,7 @@ AirCord renders the entire interface natively on Apple Silicon with Metal-backed
 
 ### macOS (Apple Silicon)
 
-1. Download **`AirCord-0.5.2-arm64.dmg`** (styled drag-to-Applications installer) or **`AirCord-0.5.2-arm64.zip`** from [Releases](https://github.com/roulettegun/AirCord/releases) or [roulettegun.github.io/AirCord](https://roulettegun.github.io/AirCord/).
+1. Download **`AirCord-0.5.3-arm64.dmg`** (styled drag-to-Applications installer) or **`AirCord-0.5.3-arm64.zip`** from [Releases](https://github.com/roulettegun/AirCord/releases) or [roulettegun.github.io/AirCord](https://roulettegun.github.io/AirCord/).
 2. Open the DMG and drag **`AirCord.app`** into **`Applications`**.
 3. If macOS Gatekeeper prompts on first launch, run:
    ```bash
@@ -170,24 +170,24 @@ AirCord renders the entire interface natively on Apple Silicon with Metal-backed
 
 ### Windows (10 / 11 — x64 & ARM64)
 
-1. Download **`AirCordSetup-0.5.2.exe`** (installer) or **`AirCord-0.5.2-windows-x64.zip`** (portable) from [Releases](https://github.com/roulettegun/AirCord/releases).
-2. Run **`AirCordSetup-0.5.2.exe`** — installs per-user with zero admin prompt, registers shortcuts & auto-updates, and preserves existing Windows Credential Manager logins.
+1. Download **`AirCordSetup-0.5.3.exe`** (installer) or **`AirCord-0.5.3-windows-x64.zip`** (portable) from [Releases](https://github.com/roulettegun/AirCord/releases).
+2. Run **`AirCordSetup-0.5.3.exe`** — installs per-user with zero admin prompt, registers shortcuts & auto-updates, and preserves existing Windows Credential Manager logins.
 3. Inspect Element opens with **`Ctrl + Shift + I`** (or **`F12`**), Command Palette with **`Ctrl + K`**, Ghost Mode with **`Ctrl + Shift + G`**, and Split-View with **`Ctrl + Click`** or **`Ctrl + \`**.
 
 ### Linux (Arch & All Distros — x86_64 & ARM64)
 
-- **Mountable Linux Disk Image (`.iso` — Arch, Fedora, Ubuntu, Debian, Mint, NixOS, SteamOS, etc.):** Download **`AirCord-0.5.2-linux-x86_64.iso`** (or `aarch64`), mount it, and launch **`AirCord.AppImage`**, run **`./install.sh`**, or install the included Arch `.pkg.tar.zst`.
-- **Universal `.AppImage` (Self-Mounting SquashFS Disk Image):** Download **`AirCord-0.5.2-linux-x86_64.AppImage`** (or `aarch64`), `chmod +x`, and run.
+- **Mountable Linux Disk Image (`.iso` — Arch, Fedora, Ubuntu, Debian, Mint, NixOS, SteamOS, etc.):** Download **`AirCord-0.5.3-linux-x86_64.iso`** (or `aarch64`), mount it, and launch **`AirCord.AppImage`**, run **`./install.sh`**, or install the included Arch `.pkg.tar.zst`.
+- **Universal `.AppImage` (Self-Mounting SquashFS Disk Image):** Download **`AirCord-0.5.3-linux-x86_64.AppImage`** (or `aarch64`), `chmod +x`, and run.
 - **Arch Linux / Manjaro / EndeavourOS / CachyOS / SteamOS (`.pkg.tar.zst`):**
   ```bash
-  curl -sfLO https://github.com/roulettegun/AirCord/releases/download/v0.5.2/aircord-0.5.2-1-x86_64.pkg.tar.zst && sudo pacman -U aircord-0.5.2-1-x86_64.pkg.tar.zst
+  curl -sfLO https://github.com/roulettegun/AirCord/releases/download/v0.5.3/aircord-0.5.3-1-x86_64.pkg.tar.zst && sudo pacman -U aircord-0.5.3-1-x86_64.pkg.tar.zst
   ```
   Or build with `makepkg -si` using [`packaging/linux/PKGBUILD`](packaging/linux/PKGBUILD).
-- **Debian / Ubuntu / Mint / Pop!_OS (`.deb`):** `sudo apt install ./aircord_0.5.2_amd64.deb` (or `arm64`).
-- **Fedora / RHEL / openSUSE (`.rpm`):** `sudo dnf install ./aircord-0.5.2-1.x86_64.rpm` (or `aarch64`).
+- **Debian / Ubuntu / Mint / Pop!_OS (`.deb`):** `sudo apt install ./aircord_0.5.3_amd64.deb` (or `arm64`).
+- **Fedora / RHEL / openSUSE (`.rpm`):** `sudo dnf install ./aircord-0.5.3-1.x86_64.rpm` (or `aarch64`).
 - **Universal `.tar.gz` Installer (with automatic GitHub updates, no root required):**
   ```bash
-  curl -sfL https://github.com/roulettegun/AirCord/releases/download/v0.5.2/AirCord-0.5.2-linux-x86_64.tar.gz | tar -xz && ./AirCord-0.5.2-linux-x86_64/install.sh
+  curl -sfL https://github.com/roulettegun/AirCord/releases/download/v0.5.3/AirCord-0.5.3-linux-x86_64.tar.gz | tar -xz && ./AirCord-0.5.3-linux-x86_64/install.sh
   ```
 
 ### Build From Source

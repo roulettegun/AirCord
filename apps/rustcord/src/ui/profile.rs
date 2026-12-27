@@ -1579,7 +1579,7 @@ impl RustCord {
             // RustCord's own badge (from its registry) comes after the six
             // Discord badges that are shown (before "+N"), and takes none of
             // their places.
-            let rustcord = if user.bot || user.system { None } else { self.rustcord_member(user.id) };
+            let rustcord = if user.bot || user.system { None } else { self.rustcord_member_priority(user.id) };
             let tag = user.server_tag();
             // Your own full profile: a ▾ to choose which server's tag you wear.
             let pick_tag = is_me && !expandable;

@@ -203,16 +203,16 @@ pub fn online_for(every: u64) -> u64 {
     2 * every + 60
 }
 
-/// How long "no badge" stays a good answer. Someone gets a badge only by
-/// installing RustCord and turning it on, so the profiles opened of people
-/// without one (most of them) are asked about once a day.
-pub const NO_BADGE_FRESH: u64 = 86_400;
+/// How long "no badge" stays cached in memory before re-checking (60s so when
+/// a friend opens AirCord, their badge/role appears within a minute instead of
+/// being stuck hidden for 24 hours). Never persisted to disk.
+pub const NO_BADGE_FRESH: u64 = 60;
 /// Answers kept on disk between runs (the newest).
 pub const ANSWERS_KEPT: usize = 2_000;
 
-/// How long an answer about someone stays good: a RustCord user's is asked
-/// for again after a hello's time, for "Using RustCord right now" (their
-/// badge shows from the old answer meanwhile); "no badge" for a day.
+/// How long an answer about someone stays good: an AirCord user's is asked
+/// for again after a hello's time, for "Using AirCord right now" (their
+/// badge shows from the old answer meanwhile); "no badge" expires after 60s.
 pub fn fresh_for(has_badge: bool, every: u64) -> u64 {
     if has_badge {
         every
@@ -221,15 +221,15 @@ pub fn fresh_for(has_badge: bool, every: u64) -> u64 {
     }
 }
 
-/// An answer as RustCord keeps it: Some((joined, last seen)) for a
-/// RustCord user, the service's clock then, and when it came (this
+/// An answer as AirCord keeps it: Some((joined, last seen)) for an
+/// AirCord user, the service's clock then, and when it came (this
 /// computer's Unix seconds).
 pub type Known = (Option<(u64, u64)>, u64, u64);
 
-/// The answers worth keeping on disk (`now`: this computer's Unix seconds):
-/// the newest, each a badge or a "no badge" that is still good.
-pub fn encode_known(known: &HashMap<Id, Known>, now: u64) -> Vec<u8> {
-    let mut rows: Vec<(&Id, &Known)> = known.iter().filter(|(_, (row, _, at))| row.is_some() || now.saturating_sub(*at) < NO_BADGE_FRESH).collect();
+/// The answers worth keeping on disk: only confirmed AirCord users so a
+/// transient "no badge" never sticks across restarts.
+pub fn encode_known(known: &HashMap<Id, Known>, _now: u64) -> Vec<u8> {
+    let mut rows: Vec<(&Id, &Known)> = known.iter().filter(|(_, (row, _, _))| row.is_some()).collect();
     rows.sort_unstable_by_key(|(_, (_, _, at))| std::cmp::Reverse(*at));
     rows.truncate(ANSWERS_KEPT);
     let list: Vec<Value> = rows.into_iter().map(|(id, (row, then, at))| json!([id.0.to_string(), row.map(|r| r.0), row.map(|r| r.1), then, at])).collect();
@@ -237,12 +237,14 @@ pub fn encode_known(known: &HashMap<Id, Known>, now: u64) -> Vec<u8> {
 }
 
 /// Answers kept by [`encode_known`] (nothing for anything else).
+/// Ignores any legacy `None` ("no badge") rows from older caches so friends who
+/// just installed AirCord show up immediately after upgrading.
 pub fn decode_known(bytes: &[u8]) -> HashMap<Id, Known> {
     let Ok(Value::Array(list)) = serde_json::from_slice::<Value>(bytes) else { return HashMap::new() };
     let entry = |e: &Value| -> Option<(Id, Known)> {
         let id = Id(e.get(0)?.as_str()?.parse().ok()?);
-        let row = e.get(1)?.as_u64().zip(e.get(2)?.as_u64());
-        Some((id, (row, e.get(3)?.as_u64()?, e.get(4)?.as_u64()?)))
+        let row = e.get(1)?.as_u64().zip(e.get(2)?.as_u64())?;
+        Some((id, (Some(row), e.get(3)?.as_u64()?, e.get(4)?.as_u64()?)))
     };
     list.iter().take(ANSWERS_KEPT).filter_map(entry).collect()
 }
@@ -429,14 +431,14 @@ mod tests {
         let now = 1_000_000;
         let known: HashMap<Id, Known> = [
             (Id(1), (Some((100, 200)), 300, now - 10 * NO_BADGE_FRESH)),
-            (Id(2), (None, 300, now - 60)),
+            (Id(2), (None, 300, now - 5)),
             (Id(3), (None, 300, now - NO_BADGE_FRESH)),
         ]
         .into();
         let back = decode_known(&encode_known(&known, now));
-        // A badge is kept however old (only "right now" needs a new answer).
+        // Confirmed AirCord badges persist across restarts; "no badge" never sticks on disk.
         assert_eq!(back.get(&Id(1)), known.get(&Id(1)));
-        assert_eq!(back.get(&Id(2)), known.get(&Id(2)));
+        assert!(!back.contains_key(&Id(2)));
         assert!(!back.contains_key(&Id(3)));
         assert!(decode_known(b"not json").is_empty());
         assert_eq!(fresh_for(true, 1800), 1800);
