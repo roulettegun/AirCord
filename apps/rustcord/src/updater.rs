@@ -788,9 +788,10 @@ fn release_at(page: &str) -> Option<serde_json::Value> {
     let asset = |name: String| serde_json::json!({ "name": name, "browser_download_url": format!("{DOWNLOADS}{tag}/{name}"), "size": 0 });
     let mut assets: Vec<serde_json::Value> = release_files(version).into_iter().flat_map(|file| [asset(format!("{file}.sha256")), asset(format!("{file}.sig")), asset(file)]).collect();
     let mac_arch = if cfg!(target_arch = "aarch64") { "arm64" } else { "x86_64" };
-    let mac_zip = format!("AirCord-Mac-{version}-{mac_arch}.zip");
-    assets.push(asset(format!("{mac_zip}.sha256")));
-    assets.push(asset(mac_zip));
+    for mac_file in [format!("AirCord-{version}-{mac_arch}.dmg"), format!("AirCord-{version}-{mac_arch}.zip")] {
+        assets.push(asset(format!("{mac_file}.sha256")));
+        assets.push(asset(mac_file));
+    }
     Some(serde_json::json!({ "tag_name": tag, "assets": assets, "_fallback": true }))
 }
 
