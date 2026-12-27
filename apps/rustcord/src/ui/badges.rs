@@ -441,6 +441,24 @@ pub fn rustcord_tooltip_above(ui: &Ui, anchor: Rect, t: &Theme, m: &crate::regis
     });
 }
 
+/// Inline AirCord badge icon (chat message headers) with full hover card.
+pub fn aircord_inline_badge(ui: &mut Ui, t: &Theme, m: &crate::registry::Membership, size: f32) {
+    let r = ui.add(egui::Image::new(rustcord_icon()).rounding(3.0).fit_to_exact_size(vec2(size, size)).sense(Sense::hover()));
+    if r.hovered() {
+        rustcord_tooltip_above(ui, r.rect, t, m);
+    }
+}
+
+/// Painter-drawn AirCord badge icon (member lists) with hover card. Returns right edge x.
+pub fn paint_aircord_badge(ui: &Ui, left: f32, y: f32, size: f32, t: &Theme, m: &crate::registry::Membership) -> f32 {
+    let rect = Rect::from_min_size(pos2(left, y - size / 2.0), vec2(size, size));
+    egui::Image::new(rustcord_icon()).rounding(3.0).paint_at(ui, rect);
+    if ui.rect_contains_pointer(rect) {
+        rustcord_tooltip_above(ui, rect, t, m);
+    }
+    rect.right()
+}
+
 /// Discord's small secondary button over `rect` (32 px tall).
 fn secondary_button(ui: &mut Ui, t: &Theme, rect: Rect, id: egui::Id, label: &str) -> egui::Response {
     super::button::Button::secondary(label).size(super::button::Size::Sm).show_at(ui, t, rect, id)

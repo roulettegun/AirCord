@@ -725,9 +725,15 @@ pub struct LocalPrefs {
     pub show_members: bool,
     pub show_group_members: bool,
     pub show_dm_profile: bool,
-    /// Tell the RustCord registry you use RustCord (the RustCord badge on
-    /// your profile, as other RustCord users see it).
+    /// Legacy RustCord badge flag (0.5.0 and earlier, defaulted off).
     pub share_rustcord: bool,
+    /// Show the AirCord badge on your profile, chat messages, and member list,
+    /// and display it on every other Discord user who uses AirCord. On by
+    /// default so every AirCord user gets the badge out of the box.
+    pub aircord_badge: bool,
+    /// Local first-seen Unix timestamp (seconds) for your own AirCord badge
+    /// before/without a registry join date.
+    pub aircord_joined_at: u64,
     /// The one-time notice offering the RustCord badge (`share_rustcord`)
     /// was answered: turned on, or dismissed.
     pub badge_offered: bool,
@@ -987,8 +993,10 @@ impl Default for LocalPrefs {
             show_members: true,
             show_group_members: true,
             show_dm_profile: true,
-            // Off until switched on: it contacts RustCord's own server.
+            // Legacy field kept for old prefs.json files; superseded by `aircord_badge`.
             share_rustcord: false,
+            aircord_badge: true,
+            aircord_joined_at: 0,
             badge_offered: false,
             skin_tone: 0,
             minimize_to_tray: true,

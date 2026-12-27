@@ -2139,6 +2139,7 @@ impl RustCord {
                     // isn't wanted any more.)
                     let wanted = !matches!(page, Page::Around(_)) || self.pending_jump.is_some_and(|(c, _, _)| c == channel);
                     if wanted {
+                        self.prefetch_message_media(&msgs);
                         let ids: Vec<Id> = msgs.iter().map(|m| m.id).collect();
                         self.store.add_page(channel, page, msgs);
                         // Discord web asks for scans of what it loads where you are.
@@ -2612,6 +2613,7 @@ impl RustCord {
                     self.apply_account_settings(s, false);
                 }
                 self.store.load_ready(&v);
+                self.prefetch_ready_media();
                 // (Back to the thread that read it, to be freed there.)
                 drop(v);
                 self.trim_once_settled(500);
@@ -2654,6 +2656,7 @@ impl RustCord {
                 self.api(crate::saved::ALL_TAG, reqwest::Method::GET, "/users/@me/saved-messages?bookmark_ids=true", None);
                 log::info!("gateway: READY received ({} ms after start), loading account data", crate::diagnostics::ms_since_start());
                 self.store.load_ready(&d);
+                self.prefetch_ready_media();
                 // (Your age decides the content filters' defaults.)
                 self.sensitive_masks.set(None);
                 self.scans.clear();
@@ -2920,6 +2923,7 @@ impl RustCord {
                     self.store.remember_member(g, &m);
                 }
                 let Ok(mut msg) = Message::deserialize(&d) else { return };
+                self.prefetch_message_media(std::slice::from_ref(&msg));
                 self.store.learn_games(&msg.mention_games);
                 self.rencord.message_create(&mut msg);
                 // A post's first message, for its card in the open forum.
@@ -3978,17 +3982,76 @@ impl RustCord {
         (c.kind == discord::model::channel_kind::DM).then(|| c.recipients.first().cloned()).flatten()
     }
 
-    // ---- RustCord registry (the RustCord badge) ---------------------------------
+    /// Prefetch visible guild icons, own avatar, and top DM avatars as soon as
+    /// READY / CachedReady lands so the sidebar and chat snap in instantly.
+    fn prefetch_ready_media(&self) {
+        if self.demo {
+            return;
+        }
+        let icon_px = crate::ui::cdn_size(40.0 * self.ctx.pixels_per_point());
+        let mut urls = Vec::with_capacity(48);
+        if let Some(me) = &self.store.me {
+            urls.push(me.avatar_or_default(64));
+        }
+        for gs in self.store.guilds.values().take(24) {
+            if let Some(u) = gs.guild.icon_url(icon_px) {
+                urls.push(u);
+            }
+        }
+        for ch in self.store.channels.values().filter(|c| c.guild_id.is_none()).take(16) {
+            if let Some(u) = ch.recipients.first() {
+                urls.push(u.avatar_or_default(48));
+            }
+        }
+        crate::net_images::prefetch(&self.ctx, urls);
+    }
+
+    /// Prefetch author avatars and WebP-sized image thumbnails for incoming
+    /// messages before egui lays out the next frame (exact URL match for 100% cache hit).
+    fn prefetch_message_media(&self, msgs: &[Message]) {
+        if self.demo {
+            return;
+        }
+        let mut urls = Vec::with_capacity(32);
+        for m in msgs.iter().rev().take(20) {
+            urls.push(crate::ui::avatar_uri(&m.author, 80, false));
+            if m.attachments.len() == 1 {
+                let a = &m.attachments[0];
+                let is_gif = a.content_type.as_deref() == Some("image/gif")
+                    || a.filename.to_ascii_lowercase().ends_with(".gif");
+                if a.is_image() && !is_gif {
+                    let base = if a.proxy_url.is_empty() { &a.url } else { &a.proxy_url };
+                    if base.starts_with("https://") {
+                        let aw = a.width.unwrap_or(550) as f32;
+                        let ah = a.height.unwrap_or(350) as f32;
+                        let scale = (550.0 / aw).min(350.0 / ah).min(1.0);
+                        let w = ((aw * scale).max(1.0)) as u32;
+                        let h = ((ah * scale).max(1.0)) as u32;
+                        let sep = if base.contains('?') { '&' } else { '?' };
+                        let webp = if base.contains("media.discordapp.net/") || base.contains("://images-ext-") { "format=webp&" } else { "" };
+                        urls.push(format!("{base}{sep}{webp}width={w}&height={h}"));
+                    }
+                }
+            }
+        }
+        crate::net_images::prefetch(&self.ctx, urls);
+    }
+
+    // ---- AirCord registry (the AirCord badge) ----------------------------------
 
     /// Start the registry loop for the logged-in account (once per account;
-    /// `restart` after the "Show that I use RustCord" setting changed).
+    /// `restart` after the "Show that I use AirCord" setting changed).
     pub fn start_registry(&mut self, restart: bool) {
         let Some(me) = self.store.me_id() else { return };
         if !restart && self.registry_for == Some(me) {
             return;
         }
         self.registry_for = Some(me);
-        let (share, invisible) = (self.prefs.share_rustcord, self.registry_invisible());
+        let (share, invisible) = (self.prefs.aircord_badge, self.registry_invisible());
+        if share && self.prefs.aircord_joined_at == 0 {
+            self.prefs.aircord_joined_at = now_ms() / 1000;
+            self.save_prefs();
+        }
         // Off, the registry is contacted only once: when you switch it off
         // (to take your badge down), never at start-up.
         let switched_off = restart && self.registry_sent.0 && !share;
@@ -4013,39 +4076,55 @@ impl RustCord {
     /// Going Invisible (or coming back) restarts the registry loop: while
     /// Invisible it says nothing, so the badge doesn't show you online.
     pub fn registry_tick(&mut self) {
-        if self.registry_for.is_some() && self.registry_sent != (self.prefs.share_rustcord, self.registry_invisible()) {
+        if self.registry_for.is_some() && self.registry_sent != (self.prefs.aircord_badge, self.registry_invisible()) {
             self.start_registry(true);
         }
         // New answers go to disk a minute after the first, together.
         if self.registry_unsaved.is_some_and(|t| t.elapsed() >= Duration::from_secs(60)) {
             self.registry_unsaved = None;
-            if let (Some(me), true, false) = (self.registry_for, self.prefs.share_rustcord, self.demo) {
+            if let (Some(me), true, false) = (self.registry_for, self.prefs.aircord_badge, self.demo) {
                 crate::cache::save_registry(me, &crate::registry::encode_known(&self.registry, now_ms() / 1000));
             }
         }
     }
 
-    /// Invisible for the badge's "on RustCord now": the status picked in
+    /// Invisible for the badge's "on AirCord now": the status picked in
     /// settings counts too, as READY's session status can still say online.
     fn registry_invisible(&self) -> bool {
         self.store.my_status == "invisible" || self.store.chosen_status == "invisible"
     }
 
-    /// Whether `user` is a RustCord user: since when, and whether they're on
+    /// Whether `user` is an AirCord user: since when, and whether they're on
     /// it right now (they said hello within the last two hellos' time). The first
     /// time (and when the answer has gone stale, see `registry::fresh_for`)
     /// the registry is asked, and the badge shows once it answers.
+    ///
+    /// For the logged-in user themselves, always returns a membership when
+    /// `aircord_badge` is enabled so their own AirCord badge renders immediately.
     pub fn rustcord_member(&self, user: Id) -> Option<crate::registry::Membership> {
+        if !self.prefs.aircord_badge {
+            return None;
+        }
         let local = now_ms() / 1000;
         let known = self.registry.get(&user);
         if !known.is_some_and(|(row, _, at)| local.saturating_sub(*at) < crate::registry::fresh_for(row.is_some(), self.registry_every)) {
             self.registry_wanted.borrow_mut().push(user);
         }
-        let (row, then, at) = known?;
-        let (joined, seen) = (*row)?;
-        // The service's clock, carried forward by how long ago it answered.
-        let now = then.saturating_add(local.saturating_sub(*at));
-        Some(crate::registry::Membership { joined, online: now.saturating_sub(seen) <= crate::registry::online_for(self.registry_every) })
+        if let Some((Some((joined, seen)), then, at)) = known {
+            // The service's clock, carried forward by how long ago it answered.
+            let now = then.saturating_add(local.saturating_sub(*at));
+            let online = if self.store.me_id() == Some(user) {
+                !self.registry_invisible()
+            } else {
+                now.saturating_sub(*seen) <= crate::registry::online_for(self.registry_every)
+            };
+            return Some(crate::registry::Membership { joined: *joined, online });
+        }
+        if self.store.me_id() == Some(user) {
+            let joined = if self.prefs.aircord_joined_at > 0 { self.prefs.aircord_joined_at } else { local };
+            return Some(crate::registry::Membership { joined, online: !self.registry_invisible() });
+        }
+        None
     }
 
     /// Ask the registry about the users whose badge was wanted this frame
@@ -4053,9 +4132,9 @@ impl RustCord {
     /// whose lookup failed would otherwise be asked about every minute).
     pub fn fetch_wanted_registry(&mut self) {
         let mut wanted: Vec<Id> = std::mem::take(&mut *self.registry_wanted.borrow_mut());
-        // With "Show that I use RustCord" off, RustCord doesn't contact the
+        // With "Show that I use AirCord" off, AirCord doesn't contact the
         // registry at all: no lookups either (they'd tell it whose profiles you open).
-        if wanted.is_empty() || self.registry_for.is_none() || !self.prefs.share_rustcord || !(self.demo || crate::registry::url().is_some()) {
+        if wanted.is_empty() || self.registry_for.is_none() || !self.prefs.aircord_badge || !(self.demo || crate::registry::url().is_some()) {
             return;
         }
         wanted.sort_unstable();
@@ -4064,6 +4143,7 @@ impl RustCord {
         if wanted.is_empty() {
             return;
         }
+        wanted.truncate(crate::registry::MAX_LOOKUP);
         let now = Instant::now();
         self.registry_asked.extend(wanted.iter().map(|u| (*u, now)));
         self.backend.send(Command::RegistryLookup(wanted));

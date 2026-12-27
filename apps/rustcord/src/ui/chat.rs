@@ -940,7 +940,8 @@ fn picture_url(a: &Attachment, w: f32, h: f32) -> String {
         super::anim(&a.url)
     } else {
         let sep = if base.contains('?') { '&' } else { '?' };
-        format!("{base}{sep}width={}&height={}", w as u32, h as u32)
+        let webp = if base.contains("media.discordapp.net/") || base.contains("://images-ext-") { "format=webp&" } else { "" };
+        format!("{base}{sep}{webp}width={}&height={}", w as u32, h as u32)
     }
 }
 
@@ -4852,6 +4853,11 @@ impl RustCord {
                 }
                 self.role_dot(ui, m);
                 super::bot_badge(ui, t, &m.author);
+                if !m.author.bot && !m.author.system {
+                    if let Some(member) = self.rustcord_member(m.author.id) {
+                        super::badges::aircord_inline_badge(ui, t, &member, 15.0);
+                    }
+                }
                 self.op_badge(ui, m);
                 if let Some(e) = self.rencord.enabled("PlatformIndicators").filter(|e| e.settings.bool("messages")) {
                     if let Some(p) = self.store.presences.get(&m.author.id) {
@@ -5220,6 +5226,11 @@ impl RustCord {
                             ui.add(egui::Image::new(url).fit_to_exact_size(vec2(20.0, 20.0)));
                         }
                         super::bot_badge(ui, t, &m.author);
+                        if !m.author.bot && !m.author.system {
+                            if let Some(member) = self.rustcord_member(m.author.id) {
+                                super::badges::aircord_inline_badge(ui, t, &member, 16.0);
+                            }
+                        }
                         self.op_badge(ui, m);
                         if let Some(e) = self.rencord.enabled("PlatformIndicators").filter(|e| e.settings.bool("messages")) {
                             if let Some(p) = self.store.presences.get(&m.author.id) {

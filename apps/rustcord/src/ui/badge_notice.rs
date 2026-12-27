@@ -14,7 +14,7 @@ impl RustCord {
     pub fn badge_notice_shown(&self) -> bool {
         self.screen == Screen::Main
             && self.store.me.is_some()
-            && !self.prefs.share_rustcord
+            && !self.prefs.aircord_badge
             && !self.prefs.badge_offered
             && (self.demo || crate::registry::url().is_some())
     }
@@ -39,7 +39,7 @@ impl RustCord {
         }
         self.prefs.badge_offered = true;
         if answer.action {
-            self.prefs.share_rustcord = true;
+            self.prefs.aircord_badge = true;
             self.start_registry(true);
             self.toast_success(crate::i18n::tr("AirCord badge on. Settings → Data & Privacy turns it off."));
         }

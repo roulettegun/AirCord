@@ -1,6 +1,6 @@
 # Maintainer: Revan (roulettegun) <https://github.com/roulettegun/AirCord>
 pkgname=aircord-bin
-pkgver=0.5.0
+pkgver=0.5.1
 pkgrel=1
 pkgdesc="AirCord — As light as air. Native Rust Discord client for Linux (zero Electron)"
 arch=('x86_64' 'aarch64')

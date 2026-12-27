@@ -25,12 +25,20 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::{OnceLock, RwLock};
 use std::time::Duration;
 
-/// The service's address, given when RustCord is built: the
-/// `RUSTCORD_REGISTRY_URL` environment variable (`server/README.md`). A build
-/// without one has no registry, and nobody gets a badge in it.
+/// The service's address, given when AirCord is built: the
+/// `RUSTCORD_REGISTRY_URL` environment variable (`server/README.md`).
 const BUILT_IN_URL: Option<&str> = option_env!("RUSTCORD_REGISTRY_URL");
+
+/// Live remote config URL so deploying a registry lights up cross-user
+/// AirCord badges across all installed clients without requiring a rebuild.
+const REMOTE_CONFIG_URL: &str = "https://roulettegun.github.io/AirCord/registry.json";
+
+/// Discovered remote registry URL (populated once asynchronously on startup).
+static DISCOVERED_URL: OnceLock<RwLock<Option<String>>> = OnceLock::new();
+static DISCOVERY_DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Seconds between hellos, and how long an answer about someone is kept before
 /// asking again, until the service says otherwise (`every` in its answers).
@@ -39,12 +47,50 @@ pub const DEFAULT_EVERY: u64 = 1800;
 pub const MAX_LOOKUP: usize = 50;
 
 /// Where the registry lives: `RUSTCORD_REGISTRY_URL` when running (to try a
-/// registry of your own), else the address RustCord was built with. None =
-/// off. Only https, or http on this PC (`node server/dev.mjs`).
+/// registry of your own), else the address AirCord was built with, else the
+/// live URL discovered from `registry.json`. None = local self-badge only.
 pub fn url() -> Option<String> {
-    let url = std::env::var("RUSTCORD_REGISTRY_URL").ok().or_else(|| BUILT_IN_URL.map(String::from))?;
-    let url = url.trim().trim_end_matches('/');
+    let raw = std::env::var("RUSTCORD_REGISTRY_URL")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| BUILT_IN_URL.filter(|s| !s.trim().is_empty()).map(String::from))
+        .or_else(|| DISCOVERED_URL.get().and_then(|w| w.read().ok()?.clone()))?;
+    let url = raw.trim().trim_end_matches('/');
     allowed(url).then(|| url.to_string())
+}
+
+/// Parse a `registry.json` payload (`{"url": "https://..."}`) and validate it.
+fn parse_remote_config(bytes: &[u8]) -> Option<String> {
+    let v: Value = serde_json::from_slice(bytes).ok()?;
+    let raw = v.get("url")?.as_str()?.trim().trim_end_matches('/');
+    allowed(raw).then(|| raw.to_string())
+}
+
+/// Resolve the registry URL, querying `REMOTE_CONFIG_URL` once in the
+/// background if no env/compile-time URL is set.
+async fn resolve_url(client: &reqwest::Client) -> Option<String> {
+    if let Some(u) = url() {
+        return Some(u);
+    }
+    if DISCOVERY_DONE.swap(true, std::sync::atomic::Ordering::AcqRel) {
+        return url();
+    }
+    if let Ok(resp) = client.get(REMOTE_CONFIG_URL).send().await {
+        if resp.status().is_success() {
+            if let Ok(bytes) = resp.bytes().await {
+                if bytes.len() <= 4096 {
+                    if let Some(found) = parse_remote_config(&bytes) {
+                        let slot = DISCOVERED_URL.get_or_init(|| RwLock::new(None));
+                        if let Ok(mut w) = slot.write() {
+                            *w = Some(found.clone());
+                        }
+                        return Some(found);
+                    }
+                }
+            }
+        }
+    }
+    None
 }
 
 /// Whether `url` may be the registry: https, or http only when the host is
@@ -207,15 +253,25 @@ pub struct Membership {
 /// near this isn't the registry's.
 const MAX_ANSWER: usize = 64 * 1024;
 
+static REGISTRY_CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
+
 fn client() -> Result<reqwest::Client, String> {
-    // The registry never redirects; following one could send the request to
-    // another host, or over plain http.
-    reqwest::Client::builder()
-        .timeout(Duration::from_secs(20))
-        .user_agent("RustCord")
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|e| e.to_string())
+    REGISTRY_CLIENT
+        .get_or_init(|| {
+            // The registry never redirects; following one could send the request to
+            // another host, or over plain http.
+            reqwest::Client::builder()
+                .timeout(Duration::from_secs(15))
+                .connect_timeout(Duration::from_secs(6))
+                .tcp_nodelay(true)
+                .tcp_keepalive(Some(Duration::from_secs(30)))
+                .http2_adaptive_window(true)
+                .user_agent(concat!("AirCord/", env!("CARGO_PKG_VERSION")))
+                .redirect(reqwest::redirect::Policy::none())
+                .build()
+                .map_err(|e| e.to_string())
+        })
+        .clone()
 }
 
 async fn post(client: &reqwest::Client, url: String, body: Value, asked: &[Id]) -> Result<Answer, String> {
@@ -269,7 +325,6 @@ async fn lookup(client: &reqwest::Client, base: &str, users: &[Id]) -> Result<An
 /// Runs for as long as you're logged in (the backend aborts it on logout or
 /// when the setting changes).
 pub async fn run(em: Emitter, me: Id, share: bool) {
-    let Some(base) = url() else { return };
     let client = match client() {
         Ok(c) => c,
         Err(e) => {
@@ -277,6 +332,7 @@ pub async fn run(em: Emitter, me: Id, share: bool) {
             return;
         }
     };
+    let Some(base) = resolve_url(&client).await else { return };
     let secret = secret(me);
     let mut failures = 0u32;
     let mut wait_secs = DEFAULT_EVERY;
@@ -310,12 +366,15 @@ pub async fn run(em: Emitter, me: Id, share: bool) {
 /// One lookup for the profiles being drawn. A failure answers nothing, so
 /// they're asked about again once the app's own wait is over.
 pub async fn ask(em: Emitter, users: Vec<Id>) {
-    let Some(base) = url() else { return };
-    let result = match client() {
-        Ok(c) => lookup(&c, &base, &users).await,
-        Err(e) => Err(e),
+    let client = match client() {
+        Ok(c) => c,
+        Err(e) => {
+            log::warn!("registry: lookup failed: {e}");
+            return;
+        }
     };
-    match result {
+    let Some(base) = resolve_url(&client).await else { return };
+    match lookup(&client, &base, &users).await {
         Ok(a) => em.emit(Event::Registry(a)),
         Err(e) => log::warn!("registry: lookup failed: {e}"),
     }
@@ -427,6 +486,15 @@ mod tests {
         assert_ne!(mine, account_secret(&[0; 32], Id(1)));
         assert!(!mine.contains(&hex(&made)));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn remote_config_accepts_only_valid_https_urls() {
+        assert_eq!(parse_remote_config(br#"{"url":"https://aircord-registry.example.workers.dev/"}"#), Some("https://aircord-registry.example.workers.dev".into()));
+        assert_eq!(parse_remote_config(br#"{"url":""}"#), None);
+        assert_eq!(parse_remote_config(br#"{"url":"http://evil.example"}"#), None);
+        assert_eq!(parse_remote_config(br#"{"url":"https://user:pass@evil.example"}"#), None);
+        assert_eq!(parse_remote_config(b"not json"), None);
     }
 
     #[test]

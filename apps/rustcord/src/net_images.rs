@@ -16,17 +16,16 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-const MAX_CONCURRENT: usize = 12;
-const RETRY_AFTER: Duration = Duration::from_secs(30);
+const MAX_CONCURRENT: usize = 40;
+const RETRY_AFTER: Duration = Duration::from_secs(5);
 /// Downloaded (still compressed) image files kept in memory.
-const BYTES_BUDGET: usize = 48 * 1024 * 1024;
+const BYTES_BUDGET: usize = 64 * 1024 * 1024;
 /// With a disk cache, a downloaded file is only needed until it's decoded
-/// (the texture then holds the picture); one not asked for in this long is
-/// dropped from memory and re-read from disk if it's ever needed again.
-/// (30 s: a channel's worth of pictures and clips is ~40 MB of files.)
-const BYTES_TTL: Duration = Duration::from_secs(30);
-/// Textures not drawn for this long are freed.
-const TEXTURE_TTL: Duration = Duration::from_secs(45);
+/// (the texture then holds the picture); keeping hot files 90s avoids
+/// re-reading from disk when switching back and forth between channels.
+const BYTES_TTL: Duration = Duration::from_secs(90);
+/// Textures not drawn for this long are freed (3 min keeps recent channels instant).
+const TEXTURE_TTL: Duration = Duration::from_secs(180);
 const EMOJI_TTL: Duration = Duration::from_secs(600);
 
 /// Windows-rendered or Discord custom emoji.
@@ -218,7 +217,8 @@ impl FastImages {
         let cache: Arc<Mutex<HashMap<String, Decoded>>> = Default::default();
         let _ = DECODED.set(cache.clone());
         let jobs: Jobs = Default::default();
-        for i in 0..2 {
+        let workers = std::thread::available_parallelism().map(|n| n.get().clamp(4, 8)).unwrap_or(4);
+        for i in 0..workers {
             let (jobs, cache, ctx) = (jobs.clone(), cache.clone(), ctx.clone());
             let _ = std::thread::Builder::new().name(format!("rustcord-decode-{i}")).spawn(move || loop {
                 let (uri, bytes, hint) = next_job(&jobs);
@@ -774,18 +774,33 @@ impl Fetcher {
 /// The client pictures are downloaded with.
 fn image_client() -> reqwest::Client {
     reqwest::Client::builder()
-        .user_agent(concat!("RustCord/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("AirCord/", env!("CARGO_PKG_VERSION")))
         .tcp_nodelay(true)
         .tcp_keepalive(Some(Duration::from_secs(30)))
         .http2_adaptive_window(true)
-        .connect_timeout(Duration::from_secs(10))
-        .pool_idle_timeout(Duration::from_secs(60))
-        .timeout(Duration::from_secs(30))
-        .pool_max_idle_per_host(MAX_CONCURRENT)
+        .http2_initial_stream_window_size(Some(2 * 1024 * 1024))
+        .http2_initial_connection_window_size(Some(8 * 1024 * 1024))
+        .connect_timeout(Duration::from_secs(6))
+        .pool_idle_timeout(Duration::from_secs(90))
+        .timeout(Duration::from_secs(25))
+        .pool_max_idle_per_host(16)
         // Only https addresses are fetched; a redirect can't lead to http.
         .redirect(discord::http::https_only_redirects())
         .build()
         .expect("image client")
+}
+
+/// Proactively start fetching & decoding image URLs (avatars, guild icons,
+/// WebP chat thumbnails) before egui lays out the next frame so images snap
+/// in with zero waterfall delay.
+pub fn prefetch(ctx: &egui::Context, urls: impl IntoIterator<Item = String>) {
+    let mut seen = HashSet::new();
+    for url in urls {
+        if !url.starts_with("https://") || !seen.insert(url.clone()) {
+            continue;
+        }
+        let _ = ctx.try_load_image(&url, SizeHint::default());
+    }
 }
 
 /// Drop downloaded files nobody has asked for lately. The cache used to be
@@ -873,8 +888,8 @@ impl NetImages {
         // 2026-11-17: 25 threads / ~380 MB private in one run, 100 threads /
         // ~540 MB in the next). A few readers are as fast: the disk is the limit.
         let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .max_blocking_threads(3)
+            .worker_threads(4)
+            .max_blocking_threads(12)
             .thread_keep_alive(Duration::from_secs(2))
             .on_thread_park(crate::diagnostics::release_this_threads_memory)
             .thread_name("rustcord-images")
@@ -882,6 +897,19 @@ impl NetImages {
             .build()
             .expect("image runtime");
         let client = image_client();
+        // Pre-warm DNS + TCP + TLS + HTTP/2 connections to Discord's media CDNs
+        // right on startup so the very first avatars and attachments load on an
+        // already-open multiplexed HTTP/2 socket (0ms handshake wait).
+        for warm_url in [
+            "https://cdn.discordapp.com/embed/avatars/0.png",
+            "https://media.discordapp.net/",
+            "https://images-ext-1.discordapp.net/",
+        ] {
+            let c = client.clone();
+            runtime.spawn(async move {
+                let _ = c.head(warm_url).send().await;
+            });
+        }
         let root = crate::paths::cache_dir();
         let disk = root.as_ref().map(|r| r.join(DISK_DIR)).filter(|d| std::fs::create_dir_all(d).is_ok());
         if let Some(d) = disk.clone() {

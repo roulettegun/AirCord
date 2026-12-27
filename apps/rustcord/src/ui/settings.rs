@@ -1722,12 +1722,12 @@ impl RustCord {
         // AirCord's own: the registry behind the AirCord badge.
         subheading(ui, t, "AirCord");
         let desc = if crate::registry::url().is_some() {
-            "Shows other AirCord users an AirCord badge on your profile, with how long you've used AirCord and whether you're on it now (not while you're Invisible), and shows you theirs. While on, AirCord tells AirCord's registry server every few minutes that you're using it, and asks it about the profiles you open; the server sees your IP address and a hash of your user ID, which anyone who knows your ID can work out. While off, AirCord doesn't contact it at all."
+            "Shows the AirCord badge on your profile, chat messages, and member list, and displays it on every other Discord user who uses AirCord (including how long they've used AirCord and whether they're on it now, except while Invisible)."
         } else {
-            "Shows other AirCord users an AirCord badge on your profile, with how long you've used AirCord and whether you're on it now. Badges are off in this build."
+            "Shows the AirCord badge on your profile, chat messages, and member list, and syncs with other AirCord users automatically once the AirCord registry server is connected."
         };
-        if let Some(v) = toggle_row(ui, t, "Show that I use AirCord", desc, self.prefs.share_rustcord) {
-            self.prefs.share_rustcord = v;
+        if let Some(v) = toggle_row(ui, t, "Show that I use AirCord", desc, self.prefs.aircord_badge) {
+            self.prefs.aircord_badge = v;
             self.save_prefs();
             self.start_registry(true);
         }

@@ -159,6 +159,11 @@ impl RustCord {
                 if let Some(right) = super::paint_bot_badge(&painter, x + 4.0, y, user, &t) {
                     x = right;
                 }
+                if !user.bot && !user.system {
+                    if let Some(member) = self.rustcord_member(user.id) {
+                        x = super::badges::paint_aircord_badge(ui, x + 4.0, y, 14.0, &t, &member);
+                    }
+                }
                 if owner == Some(user.id) {
                     let crown = Rect::from_min_size(pos2(x + 4.0, y - 7.0), vec2(14.0, 14.0));
                     painter.text(crown.center(), Align2::CENTER_CENTER, icon::CROWN, icon_font(14.0), CROWN);

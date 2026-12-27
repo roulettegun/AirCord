@@ -387,7 +387,7 @@ pub struct GuildTrait {
 impl GuildProfile {
     pub fn icon_url(&self) -> Option<String> {
         let h = self.icon_hash.as_deref()?;
-        let ext = if h.starts_with("a_") { "gif" } else { "png" };
+        let ext = if h.starts_with("a_") { "gif" } else { "webp" };
         Some(format!("https://cdn.discordapp.com/icons/{}/{h}.{ext}?size=128", self.id))
     }
 
@@ -794,7 +794,7 @@ impl UserProfile {
             .as_ref()
             .and_then(|p| p.banner.clone())
             .or_else(|| self.user.banner.clone())?;
-        let ext = if hash.starts_with("a_") { "gif" } else { "png" };
+        let ext = if hash.starts_with("a_") { "gif" } else { "webp" };
         Some(format!("https://cdn.discordapp.com/banners/{}/{}.{ext}?size=600", self.user.id, hash))
     }
 
@@ -875,7 +875,7 @@ impl User {
     pub fn avatar_url(&self, size: u32) -> Option<String> {
         self.avatar.as_ref().map(|hash| {
             format!(
-                "https://cdn.discordapp.com/avatars/{}/{}.png?size={}",
+                "https://cdn.discordapp.com/avatars/{}/{}.webp?size={}",
                 self.id, hash, size
             )
         })
@@ -1004,7 +1004,7 @@ impl Role {
 
 /// CDN URL of role `role`'s icon image `hash`.
 pub fn role_icon_url(role: Id, hash: &str) -> String {
-    format!("https://cdn.discordapp.com/role-icons/{role}/{hash}.png?size=40")
+    format!("https://cdn.discordapp.com/role-icons/{role}/{hash}.webp?size=40")
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -1025,9 +1025,9 @@ impl GuildEmoji {
     }
 }
 
-/// CDN URL of a custom emoji (`.gif` when animated).
+/// CDN URL of a custom emoji (`.gif` when animated, `.webp` when static for faster downloads).
 pub fn emoji_url(id: Id, animated: bool, size: u32) -> String {
-    format!("https://cdn.discordapp.com/emojis/{id}.{}?size={size}", if animated { "gif" } else { "png" })
+    format!("https://cdn.discordapp.com/emojis/{id}.{}?size={size}", if animated { "gif" } else { "webp" })
 }
 
 impl User {
@@ -1227,7 +1227,7 @@ impl Guild {
     pub fn icon_url(&self, size: u32) -> Option<String> {
         self.icon.as_ref().map(|hash| {
             format!(
-                "https://cdn.discordapp.com/icons/{}/{}.png?size={}",
+                "https://cdn.discordapp.com/icons/{}/{}.webp?size={}",
                 self.id, hash, size
             )
         })

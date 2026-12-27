@@ -162,6 +162,11 @@ impl RustCord {
                         if let Some(right) = super::paint_bot_badge(&painter, x + 4.0, y, user, &t) {
                             x = right;
                         }
+                        if !user.bot && !user.system {
+                            if let Some(member) = self.rustcord_member(user.id) {
+                                x = super::badges::paint_aircord_badge(ui, x + 4.0, y, 14.0, &t, &member);
+                            }
+                        }
                         let staff = self.staff_tag(Some(gid), self.current_channel, user.id, member_roles);
                         if staff.is_some() || crowned == Some(user.id) {
                             let (label, badge_color) = staff.unwrap_or((crate::i18n::tr("Server Owner"), super::group_dm::CROWN));
