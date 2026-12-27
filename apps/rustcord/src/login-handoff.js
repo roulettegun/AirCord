@@ -13,10 +13,28 @@
   // one only opens Discord's appeal pages, so it is never handed over.
   let suspended = false;
 
-  // Every login page starts signed out. The pages one RustCord run opens share
-  // the engine's private storage, so a page would otherwise sign in by itself
-  // with the login an earlier page left there, even one Discord has ended.
-  // (A new page has empty sessionStorage; the page's own reloads keep it.)
+  // Keep a direct handle to localStorage before Discord's own bundle deletes
+  // window.localStorage (Discord later writes the token via an iframe).
+  let savedLocalStorage = null;
+  let savedGetItem = null;
+  try {
+    savedLocalStorage = window.localStorage;
+    savedGetItem = savedLocalStorage && typeof savedLocalStorage.getItem === "function" ? savedLocalStorage.getItem : null;
+  } catch {}
+  const parseStoredToken = raw => {
+    if (typeof raw !== "string") return null;
+    let tok = raw.trim();
+    if (tok.startsWith('"') && tok.endsWith('"')) {
+      try { tok = JSON.parse(tok); } catch { tok = tok.slice(1, -1); }
+    }
+    return typeof tok === "string" && tok.length >= 16 && tok.length <= 2048 && !/\s/.test(tok) ? tok : null;
+  };
+  const readLocalToken = () => {
+    try {
+      if (!savedLocalStorage || !savedGetItem) return null;
+      return parseStoredToken(savedGetItem.call(savedLocalStorage, "token"));
+    } catch { return null; }
+  };
   try {
     if (sessionStorage.getItem("rustcord-login") === null) {
       localStorage.clear();
@@ -202,6 +220,7 @@
     qr = null;
     if (!old) return;
     clearTimeout(old.timer);
+    if (old.poll) clearInterval(old.poll);
     try { old.restore?.(); } catch {}
   };
   const beginQr = (call, method, url) => {
@@ -209,6 +228,20 @@
     clearQr();
     const attempt = call.qr = qr = { deadline: performance.now() + 90000 };
     attempt.timer = setTimeout(() => { if (qr === attempt) clearQr(); }, 90000);
+    // Poll our saved localStorage handle briefly while a QR exchange is live so
+    // even if Discord decrypts outside crypto.subtle and writes via an iframe,
+    // we catch the token immediately.
+    if (typeof setInterval === "function") {
+      attempt.poll = setInterval(() => {
+        if (!currentQr(attempt) || delivered) {
+          clearInterval(attempt.poll);
+          attempt.poll = 0;
+          return;
+        }
+        const tok = readLocalToken();
+        if (tok) deliver(tok, "QR localStorage");
+      }, 200);
+    }
   };
   const currentQr = attempt => {
     if (qr !== attempt) return false;
@@ -216,9 +249,16 @@
     clearQr();
     return false;
   };
+  const normalizeBase64 = value => {
+    const clean = value.replace(/-/g, "+").replace(/_/g, "/").replace(/\s+/g, "");
+    return clean + "=".repeat((4 - (clean.length % 4)) % 4);
+  };
   const watchQr = (attempt, encrypted) => {
     if (typeof encrypted !== "string" || !encrypted.length || encrypted.length > 8192) return;
-    const expected = Uint8Array.from(atob(encrypted), c => c.charCodeAt(0));
+    let expected;
+    try {
+      expected = Uint8Array.from(atob(normalizeBase64(encrypted)), c => c.charCodeAt(0));
+    } catch { return; }
     if (!expected.length) return;
     const subtle = crypto.subtle;
     const original = subtle.decrypt;
@@ -243,8 +283,38 @@
       if (own) Object.defineProperty(subtle, "decrypt", own);
       else delete subtle.decrypt;
     };
-    subtle.decrypt = decrypt;
+    try {
+      subtle.decrypt = decrypt;
+    } catch {
+      try { Object.defineProperty(subtle, "decrypt", { value: decrypt, configurable: true, writable: true }); } catch {}
+    }
   };
+  // Fallback for QR / web logins where Discord writes the decrypted token
+  // directly into localStorage (prototype in real browsers, own method in mocks).
+  try {
+    const storageProto = savedLocalStorage && Object.getPrototypeOf(savedLocalStorage);
+    if (storageProto && storageProto !== Object.prototype && typeof storageProto.setItem === "function") {
+      const origSetItem = storageProto.setItem;
+      storageProto.setItem = function(key, value) {
+        if (this === savedLocalStorage && String(key) === "token") {
+          const tok = parseStoredToken(String(value));
+          if (tok) deliver(tok, "localStorage");
+        }
+        return origSetItem.apply(this, arguments);
+      };
+    } else if (savedLocalStorage && typeof savedLocalStorage.setItem === "function") {
+      const origSetItem = savedLocalStorage.setItem.bind(savedLocalStorage);
+      savedLocalStorage.setItem = function(key, value) {
+        if (String(key) === "token") {
+          const tok = parseStoredToken(String(value));
+          if (tok) deliver(tok, "localStorage");
+        }
+        return origSetItem(key, value);
+      };
+    }
+  } catch {}
+  const existing = readLocalToken();
+  if (existing) deliver(existing, "localStorage");
   // Whether the page goes without an answer: it signed in (RustCord has the
   // login), or the login is RustCord's already. What a sign-in answer that
   // reaches the page says (a 2FA code wanted, a captcha) goes to the log.
@@ -500,7 +570,7 @@
   const isGateway = value => {
     try {
       const host = new URL(value).hostname;
-      return host.endsWith(".discord.gg") && host !== "remote-auth-gateway.discord.gg";
+      return host.endsWith(".discord.gg") && !host.startsWith("remote-auth");
     } catch { return false; }
   };
   let heldBack = 0;
@@ -533,8 +603,22 @@
       if (payload && (payload.op === 2 || payload.op === 6) && payload.d) {
         deliver(payload.d.token, "gateway");
         sawLogin(payload.d.token, "gateway op " + payload.op);
+      } else if (data && typeof data !== "string") {
+        // Discord may send IDENTIFY as binary ETF (ArrayBuffer / Uint8Array);
+        // extract the plaintext token field if present.
+        try {
+          const buf = ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : data instanceof ArrayBuffer ? new Uint8Array(data) : null;
+          if (buf && buf.byteLength > 20 && buf.byteLength < 65536) {
+            const ascii = new TextDecoder("latin1").decode(buf);
+            const m = ascii.match(/(?:mfa\.[A-Za-z0-9_-]{20,}|[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{20,})/);
+            if (m) {
+              deliver(m[0], "gateway binary");
+              sawLogin(m[0], "gateway binary");
+            }
+          }
+        } catch {}
       }
-      if (heldBack++ < 6) diag("held back the page's gateway op " + (payload ? payload.op : "?") + " (" + since() + ")");
+      if (heldBack++ < 6) diag("held back the page's gateway op " + (payload ? payload.op : "bin") + " (" + since() + ")");
     }
     close(code, reason) {
       if (this.readyState >= 2) return;
@@ -549,20 +633,30 @@
     construct(target, args, newTarget) {
       if (isGateway(args[0])) return new HeldBackSocket(args[0]);
       const socket = Reflect.construct(target, args, newTarget === PageWebSocket ? target : newTarget);
-      if (new URL(args[0], location.href).hostname === "remote-auth-gateway.discord.gg") {
+      const host = new URL(args[0], location.href).hostname;
+      if (host.endsWith(".discord.gg") && host.startsWith("remote-auth")) {
         clearQr();
         remoteAuth = socket;
         socket.addEventListener("message", event => {
           if (socket !== remoteAuth || typeof event.data !== "string" || event.data.length > 8192) return;
           try {
-            const { op } = JSON.parse(event.data);
-            if (op === "cancel" || op === "pending_remote_init" || op === "pending_login") clearQr();
+            const msg = JSON.parse(event.data);
+            if (msg.op === "cancel" || msg.op === "pending_remote_init" || msg.op === "pending_login") {
+              clearQr();
+            } else if (msg.op === "finish" && typeof msg.encrypted_token === "string") {
+              clearQr();
+              const attempt = qr = { deadline: performance.now() + 90000 };
+              attempt.timer = setTimeout(() => { if (qr === attempt) clearQr(); }, 90000);
+              watchQr(attempt, msg.encrypted_token);
+            }
           } catch {}
         });
-        socket.addEventListener("close", event => {
+        socket.addEventListener("close", () => {
           if (socket !== remoteAuth) return;
           remoteAuth = null;
-          if (event.code !== 1000) clearQr();
+          // Discord's remote-auth-gateway often drops the socket with 1005/1001/1006
+          // right after sending `pending_login` while POST /remote-auth/login is
+          // still in flight; never cancel an active QR exchange on socket close.
         });
       }
       return socket;

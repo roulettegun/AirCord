@@ -462,6 +462,28 @@ await test("gateway IDENTIFY still hands over the login and removes the QR hook"
   assert.equal(subtle.decrypt, original);
 });
 
+await test("QR login survives remote-auth-gateway closing with 1005/1006 while ticket exchange is in flight", async () => {
+  const p = makePage(), socket = remote(p);
+  const keys = await webcrypto.subtle.generateKey({ name: "RSA-OAEP", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" }, true, ["encrypt", "decrypt"]);
+  const token = "q".repeat(24) + ".AbCdEf." + "z".repeat(28);
+  const ciphertext = await webcrypto.subtle.encrypt({ name: "RSA-OAEP" }, keys.publicKey, new TextEncoder().encode(token));
+  const id = await qrRequest(p);
+  // Server drops remote-auth socket with 1005 (no status) before POST /remote-auth/login returns.
+  socket.dispatchEvent(Object.assign(new Event("close"), { code: 1005 }));
+  // URL-safe base64 without padding.
+  const b64url = Buffer.from(ciphertext).toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  await qrAnswer(p, id, b64url);
+  await p.w.crypto.subtle.decrypt({ name: "RSA-OAEP" }, keys.privateKey, ciphertext);
+  assert.ok(p.posted.includes("CAP:" + token));
+});
+
+await test("localStorage token write delivers login as fallback", async () => {
+  const p = makePage();
+  const token = "mfa." + "k".repeat(40);
+  p.w.localStorage.setItem("token", JSON.stringify(token));
+  assert.ok(p.posted.includes("CAP:" + token));
+});
+
 await test("log paths name no codes", async () => {
   const p = makePage();
   p.posted.length = 0;

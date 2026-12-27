@@ -199,7 +199,9 @@ optdepend = libsecret: store Discord login token in system keyring
 optdepend = gst-plugins-good: additional media codec playback
 optdepend = gst-libav: H.264 inline video playback
 EOF
-    tar --format=gnutar --numeric-owner --owner=0 --group=0 -C "$arch_stage" -cf - .PKGINFO usr | zstd -T0 -19 -q -o "dist/$arch_pkg"
+    tar --format=gnu --numeric-owner --owner=0 --group=0 -C "$arch_stage" -cf "$arch_stage.tar" .PKGINFO usr
+    zstd -T0 -19 -q -f "$arch_stage.tar" -o "dist/$arch_pkg"
+    rm -f "$arch_stage.tar"
     (cd dist && sha256sum "$arch_pkg" > "$arch_pkg.sha256")
     rm -rf "$arch_stage"
     echo "dist/$arch_pkg"
