@@ -32,8 +32,11 @@ use std::time::{Duration, Instant};
 /// `RUSTCORD_REGISTRY_URL` environment variable (`server/README.md`).
 const BUILT_IN_URL: Option<&str> = option_env!("RUSTCORD_REGISTRY_URL");
 
-/// Live remote config URL so deploying a registry lights up cross-user
-/// AirCord badges across all installed clients without requiring a rebuild.
+/// Default production AirCord badge/role registry (Cloudflare Pages + D1).
+const DEFAULT_REGISTRY_URL: &str = "https://aircord-registry.pages.dev";
+
+/// Live remote config URL so changing the registry endpoint propagates across
+/// all installed clients without requiring a rebuild.
 const REMOTE_CONFIG_URL: &str = "https://roulettegun.github.io/AirCord/registry.json";
 
 /// How long to wait before re-checking `REMOTE_CONFIG_URL` when no URL was
@@ -58,7 +61,8 @@ pub fn url() -> Option<String> {
         .ok()
         .filter(|s| !s.trim().is_empty())
         .or_else(|| BUILT_IN_URL.filter(|s| !s.trim().is_empty()).map(String::from))
-        .or_else(|| DISCOVERED_URL.get().and_then(|w| w.read().ok()?.clone()))?;
+        .or_else(|| DISCOVERED_URL.get().and_then(|w| w.read().ok()?.clone()))
+        .unwrap_or_else(|| DEFAULT_REGISTRY_URL.to_string());
     let url = raw.trim().trim_end_matches('/');
     allowed(url).then(|| url.to_string())
 }
