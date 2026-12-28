@@ -792,6 +792,8 @@ pub(crate) async fn run(
     let mut video_sequence = u16::from_be_bytes([video_random[0], video_random[1]]);
     let mut rtx_sequence = u16::from_be_bytes([video_random[2], video_random[3]]);
     let mut mixer = crate::mixer::Mixer::default();
+    let mut mic_eq = crate::eq::VoiceEqProcessor::new(crate::eq::EqChannel::Mic);
+    let mut out_eq = crate::eq::VoiceEqProcessor::new(crate::eq::EqChannel::Output);
     let tls = tls_connector()?;
     emit(Status::Connecting);
     let mut ws = connect(
@@ -1200,11 +1202,14 @@ pub(crate) async fn run(
                 capture_at = now;
                 capture_enabled = enabled;
                 capture_reset = false;
-                let latest = if waiting {
+                let mut latest = if waiting {
                     capture_pacer.preview(&capture)
                 } else {
                     capture_pacer.next(&capture, enabled && !control.muted && !control.deafened, stalled)
                 };
+                if let Some(ref mut frame) = latest {
+                    mic_eq.process_live(frame);
+                }
                 local_activity = if (enabled || waiting) && !control.muted && !control.deafened && !stalled {
                     let energy = latest.as_ref().map_or(0.0, |frame| frame.iter().filter(|s| s.is_finite()).map(|s| s * s).sum());
                     // The speaking indicator follows the send gate's sensitivity; with the
@@ -1274,7 +1279,8 @@ pub(crate) async fn run(
                     let talking = mixer.heard_speaking(&control.user_volumes);
                     let mixed = streams.mix(frame, true, stalled, talking);
                     crate::recorder::feed(local_tap.as_ref(), mixed.as_ref());
-                    if let Some(frame) = mixed {
+                    if let Some(mut frame) = mixed {
+                        out_eq.process_live(&mut frame);
                         // A full playback queue drops this frame rather than stalling the clock.
                         let _ = playback.try_send(frame);
                     }

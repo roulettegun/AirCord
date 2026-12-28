@@ -9,6 +9,7 @@ mod better_nsfw_tag;
 mod clear_urls;
 mod compress_to_fit;
 pub mod fake_nitro;
+pub mod fake_voice;
 mod game_activity_toggle;
 mod member_count;
 mod message_logger;
@@ -33,6 +34,7 @@ pub mod ui_plugins;
 mod unindent;
 pub mod view_profile_picture;
 pub mod vencord_ui;
+pub mod vencord_pack;
 pub mod voice_chat_double_click;
 pub mod voice_messages;
 
@@ -44,6 +46,7 @@ pub use better_nsfw_tag::BetterNsfwTag;
 pub use clear_urls::ClearUrls;
 pub use compress_to_fit::CompressToFit;
 pub use fake_nitro::FakeNitro;
+pub use fake_voice::FakeVoice;
 pub use game_activity_toggle::GameActivityToggle;
 pub use member_count::MemberCount;
 pub use message_logger::MessageLogger;
@@ -69,6 +72,9 @@ pub use unindent::Unindent;
 pub use view_profile_picture::ViewProfilePicture;
 pub use vencord_ui::{
     CharacterCounter, CopyFileContents, FriendsSince, ImageFilename, RelationshipNotifier, ReplyTimestamp, ServerListIndicators, ShowTimeoutDuration,
+};
+pub use vencord_pack::{
+    AutoIdleOnAFK, BetterRoleDot, CopyEmojiMarkdown, CopyUserURLs, FavoriteEmojiFirst, FixSpotifyEmbeds, MessageClickActions, MoreUserTags, MutualGroupDMs, NoUnblockToJump, PermissionsViewer, QuickReply, ValidReply, VoiceDownload, WhoReacted,
 };
 pub use voice_chat_double_click::VoiceChatDoubleClick;
 pub use voice_messages::VoiceMessages;
@@ -106,6 +112,7 @@ pub fn builtin() -> Vec<Box<dyn Plugin>> {
         Box::new(BetterGifPicker),
         Box::new(ShowHiddenChannels),
         Box::new(FakeNitro),
+        Box::new(FakeVoice),
         Box::new(SpotifyControls),
         Box::new(CompressToFit),
         Box::new(MicSoundboard),
@@ -123,5 +130,20 @@ pub fn builtin() -> Vec<Box<dyn Plugin>> {
         Box::new(ServerListIndicators),
         Box::new(ShowTimeoutDuration),
         Box::new(VoiceChatDoubleClick),
+        Box::new(CopyUserURLs),
+        Box::new(QuickReply),
+        Box::new(ValidReply),
+        Box::new(PermissionsViewer),
+        Box::new(MessageClickActions),
+        Box::new(WhoReacted),
+        Box::new(BetterRoleDot),
+        Box::new(VoiceDownload),
+        Box::new(MutualGroupDMs),
+        Box::new(CopyEmojiMarkdown),
+        Box::new(FavoriteEmojiFirst),
+        Box::new(FixSpotifyEmbeds),
+        Box::new(NoUnblockToJump),
+        Box::new(MoreUserTags),
+        Box::new(AutoIdleOnAFK),
     ]
 }

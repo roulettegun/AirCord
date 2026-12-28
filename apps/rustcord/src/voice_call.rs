@@ -1363,8 +1363,18 @@ impl RustCord {
         for user in people {
             self.backend.send(Command::VoiceUserVolume { user: Id(user), volume: self.voice_ui.playback_gain(Id(user)) });
         }
-        log::info!("voice: joining channel {channel} (mute {} deaf {})", self.self_mute, self.self_deaf);
-        self.backend.send(Command::VoiceState { guild, channel: Some(channel), mute: self.self_mute || self.self_deaf, deaf: self.self_deaf });
+        let (gw_mute, gw_deaf) = self.effective_gateway_voice_state();
+        log::info!("voice: joining channel {channel} (local mute {} deaf {}, gw mute {} deaf {})", self.self_mute, self.self_deaf, gw_mute, gw_deaf);
+        self.backend.send(Command::VoiceState { guild, channel: Some(channel), mute: gw_mute, deaf: gw_deaf });
+        // If FakeVoice is active on join, immediately sync local device gates to real state.
+        if gw_mute != (self.self_mute || self.self_deaf) || gw_deaf != self.self_deaf {
+            self.backend.send(Command::VoiceSelfState {
+                mute: self.self_mute || self.self_deaf,
+                deaf: self.self_deaf,
+                gateway_mute: gw_mute,
+                gateway_deaf: gw_deaf,
+            });
+        }
     }
 
     /// Show the call you're in: the voice channel's page (a DM call shows the DM).
@@ -1542,6 +1552,119 @@ impl RustCord {
         self.backend.send(Command::VoiceState { guild: v.guild, channel: None, mute: self.self_mute || self.self_deaf, deaf: self.self_deaf });
     }
 
+    /// Returns `(fake_mute, fake_deaf, show_panel, tutorial_lang)` when the
+    /// `FakeVoice` Rencord plugin is enabled.
+    pub fn fake_voice_config(&self) -> Option<(bool, bool, bool, String)> {
+        let s = self.rencord.enabled(rencord::plugins::fake_voice::ID)?;
+        Some((
+            s.settings.bool("fakeMute"),
+            s.settings.bool("fakeDeafen"),
+            s.settings.bool("showFloatingPanel"),
+            s.settings.text("tutorialLang").to_string(),
+        ))
+    }
+
+    /// Computes `(gateway_mute, gateway_deaf)` for Discord Gateway op 4,
+    /// applying `FakeVoice` overrides when enabled without muting local audio.
+    pub fn effective_gateway_voice_state(&self) -> (bool, bool) {
+        let (fm, fd) = self.fake_voice_config().map(|(m, d, _, _)| (m, d)).unwrap_or((false, false));
+        rencord::plugins::fake_voice::gateway_override(self.self_mute, self.self_deaf, fm, fd)
+    }
+
+    /// Compact draggable FakeVoice floating control panel shown during voice calls.
+    pub fn fake_voice_panel_ui(&mut self, ctx: &egui::Context) {
+        if self.voice.is_none() {
+            return;
+        }
+        let Some((mut fake_mute, mut fake_deaf, show_panel, mut lang)) = self.fake_voice_config() else {
+            return;
+        };
+        if !show_panel {
+            return;
+        }
+        let t = self.theme.clone();
+        let help_id = egui::Id::new("fake_voice_panel_help");
+        let mut show_help = ctx.data(|d| d.get_temp::<bool>(help_id).unwrap_or(false));
+        let mut changed = false;
+        let mut lang_changed = false;
+        let mut close_panel = false;
+
+        egui::Window::new("FakeVoice")
+            .id(egui::Id::new("aircord_fake_voice_panel"))
+            .collapsible(true)
+            .resizable(false)
+            .default_width(248.0)
+            .default_pos(egui::pos2(24.0, (ctx.screen_rect().height() - 240.0).max(80.0)))
+            .frame(
+                egui::Frame::window(&ctx.style())
+                    .fill(t.bg_floating)
+                    .stroke(egui::Stroke::new(1.0_f32, t.accent))
+                    .rounding(10.0)
+                    .inner_margin(12.0),
+            )
+            .show(ctx, |ui| {
+                ui.set_width(224.0);
+                ui.horizontal(|ui| {
+                    let active = fake_mute || fake_deaf;
+                    let status_color = if active { t.accent } else { t.text_muted };
+                    let status_text = if active { "Synced (op 4)" } else { "Standby" };
+                    ui.label(egui::RichText::new(status_text).size(11.5).strong().color(status_color));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.small_button("×").on_hover_text("Hide panel").clicked() {
+                            close_panel = true;
+                        }
+                        if ui.small_button(if show_help { "Hide Guide" } else { "Guide" }).clicked() {
+                            show_help = !show_help;
+                        }
+                    });
+                });
+                ui.add_space(6.0);
+                if ui.checkbox(&mut fake_mute, "Fake Mute (keep mic live)").changed() {
+                    changed = true;
+                }
+                if ui.checkbox(&mut fake_deaf, "Fake Deafen (keep audio + mic live)").changed() {
+                    if fake_deaf {
+                        fake_mute = true;
+                    }
+                    changed = true;
+                }
+                if show_help {
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        for (code, label) in [("en", "EN"), ("pt-br", "PT-BR"), ("id", "ID"), ("es", "ES")] {
+                            if ui.selectable_label(lang == code, label).clicked() && lang != code {
+                                lang = code.to_string();
+                                lang_changed = true;
+                            }
+                        }
+                    });
+                    let (title, body) = rencord::plugins::fake_voice::tutorial_text(&lang);
+                    ui.add_space(4.0);
+                    ui.label(egui::RichText::new(title).size(12.0).strong().color(t.header_primary));
+                    ui.label(egui::RichText::new(body).size(11.5).color(t.text_muted));
+                }
+            });
+
+        ctx.data_mut(|d| d.insert_temp(help_id, show_help));
+        if changed || lang_changed || close_panel {
+            if let Some(idx) = self.rencord.entries().iter().position(|e| e.meta.id == rencord::plugins::fake_voice::ID) {
+                if changed {
+                    self.rencord.set_setting(idx, "fakeMute", rencord::SettingValue::Bool(fake_mute));
+                    self.rencord.set_setting(idx, "fakeDeafen", rencord::SettingValue::Bool(fake_deaf));
+                }
+                if lang_changed {
+                    self.rencord.set_setting(idx, "tutorialLang", rencord::SettingValue::Text(lang));
+                }
+                if close_panel {
+                    self.rencord.set_setting(idx, "showFloatingPanel", rencord::SettingValue::Bool(false));
+                }
+            }
+            if changed {
+                self.voice_mute_changed();
+            }
+        }
+    }
+
     /// Mute / deafen changed in the user panel.
     pub fn voice_mute_changed(&mut self) {
         // Kept for the next start, also outside a call.
@@ -1551,9 +1674,17 @@ impl RustCord {
             self.save_prefs();
         }
         if self.voice.is_some() {
-            // Deafening mutes too, as in Discord's own voice states.
-            log::info!("voice: self mute {} deaf {}", self.self_mute || self.self_deaf, self.self_deaf);
-            self.backend.send(Command::VoiceSelfState { mute: self.self_mute || self.self_deaf, deaf: self.self_deaf });
+            // Local audio uses real mute/deafen; Gateway op 4 applies FakeVoice overrides if active.
+            let local_mute = self.self_mute || self.self_deaf;
+            let local_deaf = self.self_deaf;
+            let (gw_mute, gw_deaf) = self.effective_gateway_voice_state();
+            log::info!("voice: self local=({local_mute},{local_deaf}) gateway=({gw_mute},{gw_deaf})");
+            self.backend.send(Command::VoiceSelfState {
+                mute: local_mute,
+                deaf: local_deaf,
+                gateway_mute: gw_mute,
+                gateway_deaf: gw_deaf,
+            });
         }
     }
 
@@ -2158,10 +2289,35 @@ impl RustCord {
                     .shadow(egui::epaint::Shadow { offset: vec2(0.0, 6.0), blur: 20.0, spread: 0.0, color: Color32::from_black_alpha(120) })
                     .inner_margin(Margin::same(12.0))
                     .show(ui, |ui| {
-                        ui.set_width(276.0);
+                        ui.set_width(304.0);
                         ui.spacing_mut().item_spacing.y = 2.0;
                         ping_graph(ui, t, &pings);
-                        ui.add_space(10.0);
+                        ui.add_space(6.0);
+                        // Live Jitter & Packet Loss diagnostics bar + sparkline.
+                        let health = voice::live_health_snapshot();
+                        let jitters: Vec<f32> = pings
+                            .windows(2)
+                            .map(|w| w[1].1.abs_diff(w[0].1) as f32)
+                            .collect();
+                        let avg_jitter = if jitters.is_empty() {
+                            0.0
+                        } else {
+                            jitters.iter().sum::<f32>() / jitters.len() as f32
+                        };
+                        let loss_pct = health.packet_loss_pct();
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 12.0;
+                            let j_col = if avg_jitter > 30.0 { crate::style::rgb(0xda373c) } else if avg_jitter > 12.0 { crate::style::rgb(0xf0b232) } else { VOICE_GREEN };
+                            ui.label(RichText::new(format!("Jitter: {avg_jitter:.1} ms")).size(12.0).color(j_col));
+                            let l_col = if loss_pct > 2.0 { crate::style::rgb(0xda373c) } else if loss_pct > 0.5 { crate::style::rgb(0xf0b232) } else { VOICE_GREEN };
+                            ui.label(RichText::new(format!("Loss: {loss_pct:.1}%")).size(12.0).color(l_col));
+                            ui.label(RichText::new(format!("Pkts: {}", health.packets)).size(11.5).color(t.text_muted));
+                        });
+                        if jitters.len() >= 2 {
+                            ui.add_space(4.0);
+                            mini_sparkline(ui, t, &jitters, "Jitter (ms)", crate::style::rgb(0xf0b232));
+                        }
+                        ui.add_space(8.0);
                         let title = server.unwrap_or_else(|| crate::i18n::tr("Voice server").into());
                         ui.label(RichText::new(title).font(bold_font(15.0)).color(t.header_primary));
                         ui.add_space(2.0);
@@ -2172,6 +2328,26 @@ impl RustCord {
                                 ui.label(RichText::new(crate::i18n::trf("{name}:", &[("name", &name)])).size(13.0).color(t.text_muted));
                                 ui.label(RichText::new(value).size(13.0).color(t.text_normal));
                             });
+                        }
+                        // Live Voice Region Comparison table (measured via UDP RTT).
+                        let regions = crate::rtc_regions::latest_region_pings();
+                        if !regions.is_empty() {
+                            ui.add_space(6.0);
+                            let y = ui.cursor().top();
+                            ui.painter().hline(ui.max_rect().x_range(), y, Stroke::new(1.0_f32, t.border_subtle));
+                            ui.add_space(6.0);
+                            ui.label(RichText::new("Voice Region Comparison").font(bold_font(12.5)).color(t.header_primary));
+                            ui.add_space(2.0);
+                            for (i, (region, rtt)) in regions.iter().take(5).enumerate() {
+                                ui.horizontal(|ui| {
+                                    let badge = if i == 0 && rtt.is_some() { " ★" } else { "" };
+                                    ui.label(RichText::new(format!("{region}{badge}")).size(12.0).color(if i == 0 { VOICE_GREEN } else { t.text_normal }));
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                        let label = rtt.map_or_else(|| "timeout".to_string(), |v| format!("{v} ms"));
+                                        ui.label(RichText::new(label).size(12.0).color(t.text_muted));
+                                    });
+                                });
+                            }
                         }
                         ui.add_space(6.0);
                         ui.add(egui::Label::new(RichText::new(crate::i18n::tr("You may notice delayed audio at 250 ms or higher. If it doesn't settle, disconnect and join again.")).size(12.0).color(t.text_muted)).wrap());
@@ -2270,6 +2446,35 @@ fn ping_graph(ui: &mut Ui, t: &Theme, pings: &[(Instant, u32)]) {
             }
         }
     }
+}
+
+/// Compact real-time sparkline for Jitter / Packet Loss inside Voice Diagnostics.
+fn mini_sparkline(ui: &mut Ui, t: &Theme, values: &[f32], label: &str, color: Color32) {
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
+    let p = ui.painter_at(rect);
+    p.rect_filled(rect, 6.0, t.bg_tertiary);
+    let plot = rect.shrink2(vec2(8.0, 6.0));
+    let max_v = values.iter().copied().fold(10.0_f32, f32::max);
+    let n = values.len().max(2);
+    let pts: Vec<egui::Pos2> = values
+        .iter()
+        .enumerate()
+        .map(|(i, &v)| {
+            let x = plot.left() + (i as f32 / (n - 1) as f32) * plot.width();
+            let y = plot.bottom() - (v / max_v).clamp(0.0, 1.0) * plot.height();
+            pos2(x, y)
+        })
+        .collect();
+    if pts.len() >= 2 {
+        p.add(egui::Shape::line(pts, Stroke::new(1.5_f32, color)));
+    }
+    p.text(
+        pos2(rect.left() + 6.0, rect.top() + 3.0),
+        Align2::LEFT_TOP,
+        label,
+        FontId::proportional(9.5),
+        t.text_muted,
+    );
 }
 
 #[cfg(test)]

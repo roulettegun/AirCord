@@ -135,7 +135,7 @@ impl Source {
         }
         self.started = true;
 
-        let buffered = self
+        let mut buffered = self
             .packets
             .iter()
             .map(|packet| packet.timestamp.wrapping_sub(timestamp) as i32)
@@ -145,6 +145,33 @@ impl Source {
         self.stats[6] = self.stats[6].max((buffered / 48.0) as u64);
         self.stats[7] = self.stats[7].max(target.as_millis() as u64);
         let desired = target.as_secs_f64() * 48_000.0;
+        // If screenshare audio falls >120 ms behind target (e.g. after a quality or
+        // resolution switch), trim stale backlog packets immediately rather than
+        // letting ±5-sample/tick rate correction crawl for tens of seconds.
+        const MAX_EXCESS_SAMPLES: f64 = 5_760.0;
+        let mut timestamp = timestamp;
+        if buffered > desired + MAX_EXCESS_SAMPLES {
+            let latest_ts = self
+                .packets
+                .iter()
+                .map(|p| p.timestamp)
+                .max_by_key(|&ts| ts.wrapping_sub(timestamp) as i32)
+                .unwrap_or(timestamp);
+            let keep_from = latest_ts.wrapping_sub(desired as u32);
+            self.packets.retain(|p| (p.timestamp.wrapping_sub(keep_from) as i32) >= 0);
+            if let Some(oldest) = self
+                .packets
+                .iter()
+                .min_by_key(|p| p.timestamp.wrapping_sub(keep_from) as i32)
+            {
+                timestamp = oldest.timestamp;
+                self.cursor = Some(timestamp);
+                self.next = Some(oldest.sequence);
+                self.offset = self.length;
+                self.level_error = 0.0;
+                buffered = latest_ts.wrapping_sub(timestamp).max(0) as f64;
+            }
+        }
         self.level_error += (buffered - desired - self.level_error) * 0.02;
         let adjustment = if self.level_error.abs() > 480.0 {
             (self.level_error / 480.0).clamp(-5.0, 5.0) as i32

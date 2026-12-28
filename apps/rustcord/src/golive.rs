@@ -353,6 +353,28 @@ pub(crate) fn clamp_pan(rect: Rect, w: f32, h: f32, cover: bool, zoom: f32, pan:
     pan.clamp(-room, room)
 }
 
+/// Zoom a stream tile by `factor` while keeping the point under `cursor` anchored.
+pub(crate) fn zoom_towards_cursor(
+    rect: Rect,
+    w: f32,
+    h: f32,
+    cover: bool,
+    old_zoom: f32,
+    old_pan: egui::Vec2,
+    cursor: egui::Pos2,
+    factor: f32,
+) -> (f32, egui::Vec2) {
+    let old_zoom = old_zoom.clamp(1.0, 6.0);
+    let new_zoom = (old_zoom * factor).clamp(1.0, 6.0);
+    if (new_zoom - 1.0).abs() < 0.01 {
+        return (1.0, egui::Vec2::ZERO);
+    }
+    let ratio = new_zoom / old_zoom;
+    let rel = cursor - rect.center();
+    let shifted = old_pan * ratio - rel * (ratio - 1.0);
+    (new_zoom, clamp_pan(rect, w, h, cover, new_zoom, shifted))
+}
+
 #[test]
 fn a_stream_zooms_fills_and_pans_inside_its_tile() {
     let tile = Rect::from_min_size(pos2(0.0, 0.0), vec2(200.0, 200.0));
@@ -367,6 +389,19 @@ fn a_stream_zooms_fills_and_pans_inside_its_tile() {
     assert_eq!(pan, vec2(100.0, 0.0));
     let (_, uv) = stream_view(tile, 200.0, 100.0, false, 2.0, pan);
     assert_eq!((uv.min.x, uv.max.x), (0.0, 0.5));
+}
+
+#[test]
+fn scroll_zoom_anchors_cursor_position() {
+    let tile = Rect::from_min_size(pos2(0.0, 0.0), vec2(400.0, 200.0));
+    let cursor = pos2(300.0, 100.0); // 100 px right of center (u = 0.75 at 1x)
+    let (new_zoom, new_pan) = zoom_towards_cursor(tile, 400.0, 200.0, false, 1.0, egui::Vec2::ZERO, cursor, 2.0);
+    assert!((new_zoom - 2.0).abs() < 1e-4);
+    assert!((new_pan.x + 100.0).abs() < 1e-3);
+    // At cursor (x = 300), UV.x should remain 0.75 after zooming 2x.
+    let (shown, uv) = stream_view(tile, 400.0, 200.0, false, new_zoom, new_pan);
+    let u_at_cursor = uv.min.x + ((cursor.x - shown.left()) / shown.width()) * uv.width();
+    assert!((u_at_cursor - 0.75).abs() < 1e-3, "expected u=0.75, got {u_at_cursor}");
 }
 
 /// `inner` fitted into `outer` keeping its aspect ratio, centred.
@@ -1173,8 +1208,19 @@ impl RustCord {
         let mut out = StreamCell::default();
         let Some(w) = self.watching.iter().find(|w| w.streamer == streamer) else { return out };
         let (connected, size, tex, channel, muted) = (w.connected, w.size, w.frame.clone(), w.channel, w.muted);
-        let (zoom, cover, mut pan) = (w.zoom, w.cover, w.pan);
+        let (mut zoom, cover, mut pan) = (w.zoom, w.cover, w.pan);
         let stats = w.handle.as_ref().map(|h| h.stats()).unwrap_or_default();
+        // Scroll-wheel zoom anchored to cursor position when hovering the stream.
+        if ui.rect_contains_pointer(rect) {
+            let scroll_y = ui.input(|i| i.smooth_scroll_delta.y);
+            if scroll_y.abs() > 0.5 {
+                let cursor = ui.ctx().pointer_hover_pos().unwrap_or(rect.center());
+                let factor = (1.0 + scroll_y * 0.004).clamp(0.75, 1.35);
+                let (nz, np) = zoom_towards_cursor(rect, size.0 as f32, size.1 as f32, cover, zoom, pan, cursor, factor);
+                zoom = nz;
+                pan = np;
+            }
+        }
         // Zoomed in, the picture can be dragged about (Discord's repositioning).
         let sense = if zoom > 1.0 { Sense::click_and_drag() } else { Sense::click() };
         let resp = ui.interact(rect, egui::Id::new(("watch_video", streamer.0)), sense);
@@ -1189,6 +1235,7 @@ impl RustCord {
         }
         pan = clamp_pan(rect, size.0 as f32, size.1 as f32, cover, zoom, pan);
         if let Some(w) = self.watching.iter_mut().find(|w| w.streamer == streamer) {
+            w.zoom = zoom;
             w.pan = pan;
         }
         let hovered = ui.rect_contains_pointer(rect);
@@ -1455,28 +1502,54 @@ impl RustCord {
         let streamer = w.streamer;
         self.refresh_frames(ctx);
         let Some(w) = self.watching.iter().find(|w| w.streamer == streamer) else { return };
-        let (tex, size, zoom, cover, pan) = (w.frame.clone(), w.size, w.zoom, w.cover, w.pan);
+        let (tex, size, mut zoom, cover, mut pan) = (w.frame.clone(), w.size, w.zoom, w.cover, w.pan);
         let screen = ctx.screen_rect();
         // Esc closes an open menu first.
         let menu_open = self.voice_menu_open(crate::ui::voice_menu::VoiceMenuKind::Stream(streamer));
         let mut leave = !menu_open && ctx.input(|i| i.key_pressed(egui::Key::Escape));
         let mut menu_at = None;
         egui::Area::new(egui::Id::new("watch_fullscreen")).order(Order::Foreground).fixed_pos(screen.min).show(ctx, |ui| {
-            let (r, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
+            let scroll_y = ui.input(|i| i.smooth_scroll_delta.y);
+            if scroll_y.abs() > 0.5 && ui.rect_contains_pointer(screen) {
+                let cursor = ui.ctx().pointer_hover_pos().unwrap_or(screen.center());
+                let factor = (1.0 + scroll_y * 0.004).clamp(0.75, 1.35);
+                let (nz, np) = zoom_towards_cursor(screen, size.0 as f32, size.1 as f32, cover, zoom, pan, cursor, factor);
+                zoom = nz;
+                pan = np;
+            }
+            let sense = if zoom > 1.0 { Sense::click_and_drag() } else { Sense::click() };
+            let (r, resp) = ui.allocate_exact_size(screen.size(), sense);
+            if resp.dragged() {
+                pan += resp.drag_delta();
+            }
+            pan = clamp_pan(r, size.0 as f32, size.1 as f32, cover, zoom, pan);
             ui.painter().rect_filled(r, 0.0, Color32::BLACK);
             if let Some(tex) = &tex {
-                let pan = clamp_pan(r, size.0 as f32, size.1 as f32, cover, zoom, pan);
                 let (video, uv) = stream_view(r, size.0 as f32, size.1 as f32, cover, zoom, pan);
                 egui::Image::new((tex.id(), video.size())).uv(uv).paint_at(ui, video);
             }
             if ui.rect_contains_pointer(r) {
-                ui.painter().text(pos2(r.right() - 20.0, r.top() + 20.0), Align2::RIGHT_TOP, crate::i18n::tr("Esc to exit full screen"), FontId::proportional(13.0), crate::style::rgba(255, 255, 255, 140));
+                let btn_rect = Rect::from_min_size(pos2(r.right() - 168.0, r.bottom() - 56.0), vec2(148.0, 36.0));
+                let btn = ui
+                    .interact(btn_rect, egui::Id::new("watch_fullscreen_exit_btn"), Sense::click())
+                    .on_hover_cursor(CursorIcon::PointingHand);
+                let bg = if btn.hovered() { Color32::from_black_alpha(225) } else { Color32::from_black_alpha(175) };
+                ui.painter().rect(btn_rect, 8.0, bg, Stroke::new(1.0_f32, Color32::from_white_alpha(38)));
+                ui.painter().text(pos2(btn_rect.left() + 18.0, btn_rect.center().y), Align2::CENTER_CENTER, EXIT_FULLSCREEN, icon_font(15.0), Color32::WHITE);
+                ui.painter().text(pos2(btn_rect.left() + 34.0, btn_rect.center().y), Align2::LEFT_CENTER, crate::i18n::tr("Exit Full Screen"), bold_font(13.0), Color32::WHITE);
+                if btn.clicked() {
+                    leave = true;
+                }
             }
             leave |= resp.double_clicked();
             if resp.secondary_clicked() {
                 menu_at = resp.interact_pointer_pos();
             }
         });
+        if let Some(w) = self.watching.iter_mut().find(|w| w.streamer == streamer) {
+            w.zoom = zoom;
+            w.pan = pan;
+        }
         if let Some(at) = menu_at {
             self.toggle_voice_menu(crate::ui::voice_menu::VoiceMenuKind::Stream(streamer), Rect::from_min_size(at, vec2(1.0, 1.0)));
         }

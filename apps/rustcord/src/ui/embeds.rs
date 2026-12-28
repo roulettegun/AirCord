@@ -345,7 +345,11 @@ impl RustCord {
             }
             if parts.inline(e) {
                 gap(ui);
-                self.inline_media(ui, m, idx, e, &parts, hidden, sens, actions);
+                let is_spoiler = spoilered(m, e);
+                let r = ui.scope(|ui| self.inline_media(ui, m, idx, e, &parts, hidden, sens, actions)).response.rect;
+                if is_spoiler && !hidden && !sens.hides() {
+                    self.spoiler_rehide_button(ui, r, (m.id, SPOILER_KEY + idx), actions);
+                }
                 continue;
             }
             let empty = e.title.is_none() && e.description.is_none() && e.fields.is_empty() && e.author.is_none() && e.footer.is_none() && e.provider.is_none() && parts.image.is_none() && parts.thumbnail.is_none() && parts.video.is_none();

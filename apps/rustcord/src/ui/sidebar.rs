@@ -3318,6 +3318,12 @@ impl RustCord {
             _ => Color32::TRANSPARENT,
         };
         let (server_mute, server_deaf) = self.server_muted_me();
+        let panel_hovered = ui.rect_contains_pointer(row) || self.voice_menu_open(VoiceMenuKind::Input) || self.voice_menu_open(VoiceMenuKind::Output);
+        let show_panel_btns = !self.prefs.hide_user_panel_buttons || panel_hovered;
+        let anim_icons = self.prefs.animated_user_panel_icons;
+        let flicker_gear = self.prefs.flicker_settings_icon;
+        let mut open_settings = false;
+        if show_panel_btns {
         for (which, glyph, on, tip, kind, more) in [
             (0, icon::MIC, self.self_mute || self.self_deaf || server_mute, if server_mute { "Server Muted" } else if self.self_mute || self.self_deaf { "Unmute" } else { "Mute" }, VoiceMenuKind::Input, "Input Options"),
             (1, icon::HEADPHONES, self.self_deaf || server_deaf, if server_deaf { "Server Deafened" } else if self.self_deaf { "Undeafen" } else { "Deafen" }, VoiceMenuKind::Output, "Output Options"),
@@ -3339,7 +3345,8 @@ impl RustCord {
                 (_, true) => icon::DEAFENED,
                 _ => glyph,
             };
-            super::paint_icon(ui.painter(), Rect::from_center_size(main.center(), vec2(20.0, 20.0)), glyph, c);
+            let icon_sz = if anim_icons && mr.hovered() { 22.0 } else { 20.0 };
+            super::paint_icon(ui.painter(), Rect::from_center_size(main.center(), vec2(icon_sz, icon_sz)), glyph, c);
             // The chevrons stay Discord's grey (red while muted).
             let cc = if on { MUTED_RED } else if nr.hovered() || open { t.header_primary } else { t.interactive_normal };
             ui.painter().text(nub.center(), Align2::CENTER_CENTER, chevron(open), icon_font(12.0), cc);
@@ -3420,8 +3427,18 @@ impl RustCord {
         let b = ui.interact(g, ui.id().with("panel_settings"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
         super::a11y(&b, egui::WidgetType::Button, crate::i18n::tr("User Settings"));
         ui.painter().rect_filled(g, 8.0, fill(false, b.hovered()));
-        super::paint_icon(ui.painter(), Rect::from_center_size(g.center(), vec2(20.0, 20.0)), icon::SETTINGS, icon_c(b.hovered()));
-        let open_settings = b.on_hover_text(crate::i18n::tr("User Settings")).clicked();
+        let gear_size = if anim_icons && b.hovered() { 22.0 } else { 20.0 };
+        let mut gear_color = icon_c(b.hovered());
+        if flicker_gear {
+            let secs = ui.input(|i| i.time);
+            let wave = ((secs * 9.0).sin() * (secs * 23.0).cos()).abs();
+            let alpha = if wave > 0.85 { 130 } else { 255 };
+            gear_color = Color32::from_rgba_unmultiplied(gear_color.r(), gear_color.g(), gear_color.b(), alpha);
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(80));
+        }
+        super::paint_icon(ui.painter(), Rect::from_center_size(g.center(), vec2(gear_size, gear_size)), icon::SETTINGS, gear_color);
+        open_settings = b.on_hover_text(crate::i18n::tr("User Settings")).clicked();
+        }
         if let Some((kind, anchor)) = menu_toggle {
             self.toggle_voice_menu(kind, anchor);
         }

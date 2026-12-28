@@ -26,29 +26,29 @@ pub type Rgba = [u8; 4];
 /// have no variable of Discord's: only a theme's rules for Discord's classes
 /// set them.
 pub const SLOTS: &[(&str, &str, &[&str])] = &[
-    ("bg_primary", "Chat background", &["--background-primary", "--background-base-lower", "--bg-base-primary"]),
-    ("bg_secondary", "Channel list", &["--background-secondary", "--background-base-lowest", "--bg-base-secondary"]),
-    ("bg_secondary_alt", "User panel", &["--background-secondary-alt", "--bg-base-tertiary"]),
-    ("bg_tertiary", "Server list", &["--background-tertiary", "--background-base-lowest", "--bg-base-tertiary"]),
-    ("bg_floating", "Menus & popups", &["--background-floating", "--background-surface-high", "--bg-surface-overlay"]),
-    ("bg_hover", "Hovered item", &["--background-modifier-hover", "--bg-mod-faint"]),
-    ("bg_selected", "Selected item", &["--background-modifier-selected", "--bg-mod-strong"]),
-    ("bg_message_hover", "Hovered message", &["--background-message-hover"]),
-    ("bg_mentioned", "Mentioned message", &["--background-mentioned"]),
-    ("bg_message", "Message", &[]),
-    ("bg_card", "Embeds", &[]),
-    ("input_bg", "Message box", &["--channeltextarea-background", "--input-background", "--bg-base-secondary"]),
-    ("text_normal", "Text", &["--text-normal", "--text-default", "--normal-text"]),
-    ("text_muted", "Muted text", &["--text-muted", "--muted-text"]),
-    ("header_primary", "Headings", &["--header-primary", "--text-strong"]),
-    ("header_secondary", "Subheadings", &["--header-secondary", "--text-subtle"]),
-    ("interactive_normal", "Channel names", &["--interactive-normal", "--interactive-icon-default"]),
-    ("interactive_hover", "Hovered channel", &["--interactive-hover", "--interactive-icon-hover"]),
-    ("interactive_active", "Selected channel", &["--interactive-active", "--interactive-icon-active"]),
-    ("interactive_muted", "Muted channel", &["--interactive-muted"]),
-    ("text_link", "Links", &["--text-link", "--main-color"]),
-    ("accent", "Accent", &["--brand-experiment", "--brand-500", "--bg-brand", "--brand-experiment-500", "--main-color", "--main-theme-color", "--text-brand"]),
-    ("danger", "Danger", &["--status-danger", "--text-danger", "--red-400", "--danger-color"]),
+    ("bg_primary", "Chat background", &["--background-primary", "--background-base-lower", "--bg-base-primary", "--background-base-low", "--bg-4", "--backgroundprimary", "--bg-primary"]),
+    ("bg_secondary", "Channel list", &["--background-secondary", "--background-base-lowest", "--bg-base-secondary", "--bg-3", "--backgroundsecondary", "--bg-secondary"]),
+    ("bg_secondary_alt", "User panel", &["--background-secondary-alt", "--bg-base-tertiary", "--bg-surface-raised", "--bg-2", "--backgroundsecondaryalt"]),
+    ("bg_tertiary", "Server list", &["--background-tertiary", "--background-base-lowest", "--bg-base-tertiary", "--bg-1", "--backgroundtertiary", "--bg-tertiary"]),
+    ("bg_floating", "Menus & popups", &["--background-floating", "--background-surface-high", "--background-surface-highest", "--bg-surface-overlay", "--bg-surface-raised", "--backgroundfloating", "--bg-2"]),
+    ("bg_hover", "Hovered item", &["--background-modifier-hover", "--bg-mod-faint", "--hover", "--bg-1"]),
+    ("bg_selected", "Selected item", &["--background-modifier-selected", "--bg-mod-strong", "--active", "--active-2"]),
+    ("bg_message_hover", "Hovered message", &["--background-message-hover", "--message-hover-buttons-background", "--hover"]),
+    ("bg_mentioned", "Mentioned message", &["--background-mentioned", "--mention", "--info-warning-background"]),
+    ("bg_message", "Message", &["--message-background"]),
+    ("bg_card", "Embeds", &["--embed-background", "--card-primary-bg"]),
+    ("input_bg", "Message box", &["--channeltextarea-background", "--input-background", "--bg-base-secondary", "--bg-2", "--chat-input-background"]),
+    ("text_normal", "Text", &["--text-normal", "--text-default", "--normal-text", "--text-3", "--text-primary"]),
+    ("text_muted", "Muted text", &["--text-muted", "--muted-text", "--text-4", "--text-5"]),
+    ("header_primary", "Headings", &["--header-primary", "--text-strong", "--text-1", "--text-2"]),
+    ("header_secondary", "Subheadings", &["--header-secondary", "--text-subtle", "--text-3", "--text-4"]),
+    ("interactive_normal", "Channel names", &["--interactive-normal", "--interactive-icon-default", "--text-3"]),
+    ("interactive_hover", "Hovered channel", &["--interactive-hover", "--interactive-icon-hover", "--text-2"]),
+    ("interactive_active", "Selected channel", &["--interactive-active", "--interactive-icon-active", "--text-1"]),
+    ("interactive_muted", "Muted channel", &["--interactive-muted", "--text-5"]),
+    ("text_link", "Links", &["--text-link", "--accent-1", "--main-color", "--accentcolor"]),
+    ("accent", "Accent", &["--brand-experiment", "--brand-500", "--brand-560", "--bg-brand", "--brand-experiment-500", "--accent-2", "--accent-1", "--accent-3", "--accentcolor", "--main-color", "--main-theme-color", "--text-brand"]),
+    ("danger", "Danger", &["--status-danger", "--text-danger", "--red-400", "--red-2", "--danger-color"]),
 ];
 
 #[derive(Clone, Debug, Default)]
@@ -1230,5 +1230,16 @@ mod tests {
         // Names stay names: whitespace folded, the absurd dropped.
         assert_eq!(families(&format!("  Comic   Sans MS ,, {} ", "x".repeat(65))), list(&["Comic Sans MS"]));
         assert_eq!(families(&"a,".repeat(40)).len(), 16);
+    }
+
+    #[test]
+    fn resolves_modern_discord_and_community_theme_tokens() {
+        let css = ":root { --bg-4: #111214; --bg-3: #18191c; --accent-2: #f04e23; --text-3: #e3e5e8; --background-surface-highest: #232428; }";
+        let tr = translate(css);
+        assert_eq!(tr.palette.get("bg_primary"), Some([0x11, 0x12, 0x14, 0xff]));
+        assert_eq!(tr.palette.get("bg_secondary"), Some([0x18, 0x19, 0x1c, 0xff]));
+        assert_eq!(tr.palette.get("accent"), Some([0xf0, 0x4e, 0x23, 0xff]));
+        assert_eq!(tr.palette.get("text_normal"), Some([0xe3, 0xe5, 0xe8, 0xff]));
+        assert_eq!(tr.palette.get("bg_floating"), Some([0x23, 0x24, 0x28, 0xff]));
     }
 }

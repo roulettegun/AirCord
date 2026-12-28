@@ -146,6 +146,12 @@ impl RustCord {
         }
     }
 
+    /// Re-hide a revealed spoiler attachment or embed without leaving the channel.
+    pub(crate) fn hide_spoiler(&mut self, id: Id, k: usize) {
+        self.revealed.remove(&(id, k));
+        self.stop_covered_video(id);
+    }
+
     /// Covered again: a video of it (`id`: the attachment's, or the message's
     /// for embeds) stops playing.
     fn stop_covered_video(&mut self, id: Id) {
@@ -218,6 +224,33 @@ impl RustCord {
                 Eye::Locked => UiAction::Reveal(Id(0), LOCKED),
                 _ => UiAction::Reveal(c.key.0, c.key.1),
             });
+        }
+    }
+
+    /// Hover button in the top-right corner of a revealed spoiler media item so
+    /// the user can re-blur/re-spoiler it without leaving the channel.
+    pub(super) fn spoiler_rehide_button(&self, ui: &mut Ui, rect: Rect, key: (Id, usize), actions: &mut Vec<UiAction>) {
+        if !self.revealed.contains(&key) || rect.width() < 44.0 || rect.height() < 40.0 {
+            return;
+        }
+        let pointer_in = ui.ctx().pointer_hover_pos().is_some_and(|p| rect.contains(p));
+        let r = Rect::from_min_size(pos2(rect.right() - 34.0, rect.top() + 6.0), vec2(28.0, 28.0));
+        let resp = ui
+            .interact(r, ui.id().with(("spoiler-rehide", key)), Sense::click())
+            .on_hover_cursor(CursorIcon::PointingHand)
+            .on_hover_text(crate::i18n::tr("Hide spoiler"));
+        if pointer_in || resp.hovered() {
+            let p = ui.painter();
+            p.rect(
+                r,
+                6.0,
+                Color32::from_black_alpha(if resp.hovered() { 205 } else { 155 }),
+                Stroke::new(1.0_f32, Color32::from_white_alpha(28)),
+            );
+            p.text(r.center(), Align2::CENTER_CENTER, icon::EYE_SLASH, icon_font(15.0), Color32::WHITE);
+        }
+        if resp.clicked() {
+            actions.push(UiAction::HideSpoiler(key.0, key.1));
         }
     }
 

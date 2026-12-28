@@ -51,6 +51,37 @@ counters! {
 /// The worst lateness of a media tick since the last report, in milliseconds.
 pub(crate) static WORST_LATE_MS: AtomicU32 = AtomicU32::new(0);
 
+/// Live read-only snapshot of voice network health counters for diagnostics UI.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct HealthSnapshot {
+    pub packets: u32,
+    pub concealed: u32,
+    pub late: u32,
+    pub jitter_resets: u32,
+    pub worst_late_ms: u32,
+}
+
+impl HealthSnapshot {
+    pub fn packet_loss_pct(self) -> f32 {
+        let total = self.packets.saturating_add(self.concealed);
+        if total == 0 {
+            0.0
+        } else {
+            (self.concealed as f32 / total as f32) * 100.0
+        }
+    }
+}
+
+pub fn live_snapshot() -> HealthSnapshot {
+    HealthSnapshot {
+        packets: PACKETS.load(Ordering::Relaxed),
+        concealed: CONCEALED.load(Ordering::Relaxed),
+        late: JITTER_LATE.load(Ordering::Relaxed),
+        jitter_resets: JITTER_RESETS.load(Ordering::Relaxed),
+        worst_late_ms: WORST_LATE_MS.load(Ordering::Relaxed),
+    }
+}
+
 pub(crate) fn count(counter: &AtomicU32) {
     counter.fetch_add(1, Ordering::Relaxed);
 }

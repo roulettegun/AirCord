@@ -1984,3 +1984,151 @@ pub static SHORTCODES: [(&str, &str); 1980] = [
     ("zombie","1f9df"),
     ("zzz","1f4a4"),
 ];
+
+/// Discord-style emoticon table, ordered longest-first where prefixes overlap.
+const EMOTICONS: &[(&str, &str)] = &[
+    (">:-(", "😠"),
+    (">:(", "😠"),
+    (">:-)", "😈"),
+    (">:)", "😈"),
+    ("O:-)", "😇"),
+    ("O:)", "😇"),
+    ("0:-)", "😇"),
+    ("0:)", "😇"),
+    (":'-(", "😢"),
+    (":'(", "😢"),
+    (":'-)", "😂"),
+    (":')", "😂"),
+    ("</3", "💔"),
+    ("<3", "❤️"),
+    (":-D", "😄"),
+    (":D", "😄"),
+    ("xD", "😆"),
+    ("XD", "😆"),
+    (":-)", "🙂"),
+    (":)", "🙂"),
+    (":-(", "🙁"),
+    (":(", "🙁"),
+    (";-)", "😉"),
+    (";)", "😉"),
+    (":-P", "😛"),
+    (":P", "😛"),
+    (":-p", "😛"),
+    (":p", "😛"),
+    (":-/", "😕"),
+    (":/", "😕"),
+    (":-\\", "😕"),
+    (":\\", "😕"),
+    (":-O", "😮"),
+    (":O", "😮"),
+    (":-o", "😮"),
+    (":o", "😮"),
+    (":-|", "😐"),
+    (":|", "😐"),
+    (":-*", "😘"),
+    (":*", "😘"),
+    (":-S", "😖"),
+    (":S", "😖"),
+    ("B-)", "😎"),
+    ("B)", "😎"),
+    ("D:", "😧"),
+    ("-_-", "😑"),
+    ("^_^", "😊"),
+    ("T_T", "😭"),
+];
+
+/// Convert standalone ASCII emoticons (e.g. `:D` -> `😄`, `:)` -> `🙂`) to
+/// Unicode emojis outside fenced code blocks, inline code spans, URLs, and
+/// Discord `<...>` mentions/custom emojis.
+pub fn convert_emoticons(text: &str) -> String {
+    if text.is_empty() {
+        return String::new();
+    }
+    let bytes = text.as_bytes();
+    let len = bytes.len();
+    let mut out = String::with_capacity(len);
+    let mut i = 0;
+    let mut in_fenced = false;
+    let mut in_inline = false;
+
+    while i < len {
+        if text[i..].starts_with("```") {
+            in_fenced = !in_fenced;
+            out.push_str("```");
+            i += 3;
+            continue;
+        }
+        if !in_fenced && bytes[i] == b'`' {
+            in_inline = !in_inline;
+            out.push('`');
+            i += 1;
+            continue;
+        }
+        if in_fenced || in_inline {
+            let ch = text[i..].chars().next().unwrap();
+            out.push(ch);
+            i += ch.len_utf8();
+            continue;
+        }
+        // Skip URLs verbatim so `http://` or query params never convert `:/`.
+        if text[i..].starts_with("http://") || text[i..].starts_with("https://") {
+            let end = text[i..].find(char::is_whitespace).map_or(len, |o| i + o);
+            out.push_str(&text[i..end]);
+            i = end;
+            continue;
+        }
+        // Skip Discord mentions / custom emojis / channels `<...>`.
+        if bytes[i] == b'<' && !text[i..].starts_with("<3") && !text[i..].starts_with("</3") {
+            if let Some(close) = text[i..].find('>') {
+                let end = i + close + 1;
+                if !text[i..end].contains(char::is_whitespace) {
+                    out.push_str(&text[i..end]);
+                    i = end;
+                    continue;
+                }
+            }
+        }
+
+        let prev_boundary = i == 0 || text[..i].chars().next_back().is_some_and(char::is_whitespace);
+        if prev_boundary {
+            let tail = &text[i..];
+            let mut matched = None;
+            for &(emo, unicode) in EMOTICONS {
+                if let Some(after) = tail.strip_prefix(emo) {
+                    if after.is_empty() || after.chars().next().is_some_and(char::is_whitespace) {
+                        matched = Some((emo.len(), unicode));
+                        break;
+                    }
+                }
+            }
+            if let Some((mlen, unicode)) = matched {
+                out.push_str(unicode);
+                i += mlen;
+                continue;
+            }
+        }
+
+        let ch = text[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+#[cfg(test)]
+mod emoticon_tests {
+    use super::convert_emoticons;
+
+    #[test]
+    fn converts_emoticons_outside_code_and_urls() {
+        assert_eq!(convert_emoticons("hello :D"), "hello 😄");
+        assert_eq!(convert_emoticons(":) and :( and <3"), "🙂 and 🙁 and ❤️");
+        // Protected sequence `:(.` is not followed by whitespace so it stays intact.
+        assert_eq!(convert_emoticons("keep :(. but convert :("), "keep :(. but convert 🙁");
+        // Inline code, fenced code, and URLs stay untouched.
+        assert_eq!(convert_emoticons("`:D` and https://example.com/:D"), "`:D` and https://example.com/:D");
+        assert_eq!(convert_emoticons("```\n:D :)\n``` :D"), "```\n:D :)\n``` 😄");
+        // Mentions and custom emojis stay untouched.
+        assert_eq!(convert_emoticons("<@12345> <:smile:999> :D"), "<@12345> <:smile:999> 😄");
+    }
+}

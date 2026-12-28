@@ -175,7 +175,7 @@ pub enum Command {
     /// End the call (the op 4 to leave is sent separately).
     VoiceDisconnect,
     /// Mute / deafen changed: applied to the running call and sent as one voice state.
-    VoiceSelfState { mute: bool, deaf: bool },
+    VoiceSelfState { mute: bool, deaf: bool, gateway_mute: bool, gateway_deaf: bool },
     /// You're in a Stage's audience (suppressed): nothing is sent from the
     /// mic, whatever your own mute says. Not a voice state: Discord sets it.
     VoiceSuppress(bool),
@@ -1708,17 +1708,17 @@ async fn run(mut rx: UnboundedReceiver<Command>, base: Emitter) {
                     log::info!("voice: a soundboard sound for the mic was dropped (no call audio, or too many waiting)");
                 }
             }
-            Command::VoiceSelfState { mute, deaf } => {
-                // The device gates first (what you hear and send changes at once), then one
-                // voice state update tells Discord and everyone else.
+            Command::VoiceSelfState { mute, deaf, gateway_mute, gateway_deaf } => {
+                // Local audio device gates use `(mute, deaf)`, while Gateway op 4
+                // reports `(gateway_mute, gateway_deaf)` (identical unless FakeVoice overrides it).
                 if let Some(c) = &call {
                     c.set_self_mute(mute || suppressed);
                     c.set_self_deaf(deaf);
                 }
                 if let (Some((guild, channel, _, _)), Some(g)) = (voice_where, &gateway) {
-                    voice_where = Some((guild, channel, mute, deaf));
+                    voice_where = Some((guild, channel, gateway_mute, gateway_deaf));
                     if toggles.send_now(tokio::time::Instant::now()) {
-                        let _ = g.send(GatewayCommand::Send(voice_state(guild, Some(channel), mute, deaf, video_on)));
+                        let _ = g.send(GatewayCommand::Send(voice_state(guild, Some(channel), gateway_mute, gateway_deaf, video_on)));
                     }
                 } else {
                     log::warn!("voice: mute/deafen changed but no voice channel is known to the backend");

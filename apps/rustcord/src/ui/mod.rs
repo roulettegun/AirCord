@@ -1,6 +1,8 @@
 //! egui rendering. Each submodule adds `impl RustCord` blocks.
 
 mod aircord_ux;
+pub mod screenshot_editor;
+mod theme_editor;
 mod badge_notice;
 mod call;
 pub(crate) mod call_popout;
@@ -740,6 +742,8 @@ impl RustCord {
         self.remove_friend_ui(ctx);
         self.share_picker_ui(ctx);
         self.stream_card_ui(ctx);
+        self.fake_voice_panel_ui(ctx);
+        self.screenshot_editor_ui(ctx);
         if self.call_popout.is_none() {
             self.watching_fullscreen_ui(ctx);
             self.watching_pip_ui(ctx);

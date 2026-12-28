@@ -3296,6 +3296,9 @@ impl RustCord {
         self.theme_window_settings(ui, t);
 
         divider(ui, t);
+        self.visual_theme_editor_ui(ui, t);
+
+        divider(ui, t);
         subheading(ui, t, "QuickCSS");
         ui.label(
             RichText::new(crate::i18n::tr("Your own CSS, over the theme: variables, fonts and @import lines, e.g.  :root { --brand-experiment: #e8590c; --font-primary: Arial; }"))

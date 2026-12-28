@@ -72,6 +72,18 @@ pub(crate) use linux::Pick;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Pick {}
 
+/// When enabled, keeps a high bitrate floor during static screenshare scenes
+/// so text, code, and UI stay razor sharp instead of softening when idle.
+static SHARP_STATIC_STREAM: AtomicBool = AtomicBool::new(false);
+
+pub fn set_sharp_static_stream(enabled: bool) {
+    SHARP_STATIC_STREAM.store(enabled, Ordering::Relaxed);
+}
+
+pub fn sharp_static_stream() -> bool {
+    SHARP_STATIC_STREAM.load(Ordering::Relaxed)
+}
+
 pub(crate) const MAX_RAW_BYTES: usize = 3840 * 2160 * 4;
 pub(crate) const MAX_ENCODED_BYTES: usize = 2 * 1024 * 1024;
 /// Widest local preview handed to the application: sharp on a large tile, yet a quarter of
@@ -863,9 +875,14 @@ fn encode_loop(
             preview.stats.dropped(1);
             continue;
         }
+        let floor = if sharp_static_stream() {
+            (settings.bit_rate() * 3 / 4).max(2_500_000)
+        } else {
+            250_000
+        };
         let target = bitrate
             .load(Ordering::Acquire)
-            .clamp(250_000, settings.bit_rate());
+            .clamp(floor.min(settings.bit_rate()), settings.bit_rate());
         if encoding.is_none() {
             encoding = Some(ScreenEncoder::new(settings, target)?);
         }

@@ -332,6 +332,7 @@ pub struct RustCord {
     pub emoji_picker: Option<crate::features::EmojiPicker>,
     pub forward: Option<crate::features::ForwardState>,
     pub uploads: HashMap<Id, Vec<crate::features::PendingUpload>>,
+    pub screenshot_editor: Option<crate::ui::screenshot_editor::ScreenshotEditor>,
     /// CompressToFit's work on attachments too big to upload.
     pub compression: crate::compress::Compression,
     /// "Mark Unread": channel → first unread message (draws the NEW line).
@@ -927,6 +928,25 @@ impl RustCord {
         let frame_check = (check_frame || crate::diagnostics::dev_var_os("RUSTCORD_DEV_FRAME_SHIFT").is_some()).then(crate::window_frame::Check::soon);
 
         let ghost_mode = prefs.ghost_mode_on_startup;
+        voice::set_sharp_static_stream(prefs.sharp_static_stream);
+        voice::eq::set_config(
+            voice::eq::EqChannel::Mic,
+            voice::eq::EqConfig {
+                enabled: prefs.mic_eq_enabled,
+                gains_db: prefs.mic_eq_gains,
+                compressor: prefs.mic_eq_compressor,
+                noise_gate_db: prefs.mic_noise_gate_db,
+            },
+        );
+        voice::eq::set_config(
+            voice::eq::EqChannel::Output,
+            voice::eq::EqConfig {
+                enabled: prefs.out_eq_enabled,
+                gains_db: prefs.out_eq_gains,
+                compressor: prefs.out_eq_compressor,
+                noise_gate_db: -80.0,
+            },
+        );
         let invites = crate::invites::Invites::new(prefs.invite_lookup_failures.clone(), crate::ui::invite_card::wall_ms());
         let mut app = Self {
             ctx: cc.egui_ctx.clone(),
@@ -992,6 +1012,7 @@ impl RustCord {
             emoji_picker: None,
             forward: None,
             uploads: HashMap::new(),
+            screenshot_editor: None,
             compression: Default::default(),
             unread_marker: HashMap::new(),
             new_since: None,
@@ -3341,6 +3362,8 @@ impl RustCord {
                 log::info!("nav: putting {c} back at message {m} (+{o:.0} px)");
             }
             self.nav_dirty.set(Some(Instant::now()));
+            // Re-hide revealed spoilers when leaving a channel/DM (matches Discord).
+            self.revealed.clear();
             // Opening a channel with unread messages shows what you missed.
             self.new_since = channel.and_then(|c| self.unread_snapshot(c));
             self.reply = None;
@@ -4771,6 +4794,11 @@ impl RustCord {
             return;
         }
         self.notify_plugin_failure();
+        // Convert ASCII emoticons (e.g. :D -> 😄) after TextReplace so custom
+        // protected rules like `:(. => :(.` are respected.
+        if out.voice.is_none() && self.discord_setting("convert_emoticons", true) {
+            out.content = crate::shortcodes::convert_emoticons(&out.content);
+        }
         // (Discord refuses text on a voice message, whatever a plugin added.)
         if out.voice.is_some() {
             out.content.clear();
@@ -5176,6 +5204,14 @@ impl RustCord {
     }
 
     pub fn run_plugin_action(&mut self, channel: Id, msg: Id, plugin: usize, action: &str) {
+        if action == "copy_user_url" {
+            if let Some(m) = self.store.message(channel, msg) {
+                let url = rencord::plugins::vencord_pack::user_profile_url(m.author.id);
+                self.ctx.copy_text(url);
+                self.toast(crate::i18n::tr("Copied User URL"), false);
+            }
+            return;
+        }
         let outcome = match self.store.message_mut(channel, msg) {
             Some(m) => self.rencord.run_message_action(plugin, action, m),
             None => return,

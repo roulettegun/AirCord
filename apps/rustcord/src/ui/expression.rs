@@ -1330,6 +1330,7 @@ impl RustCord {
         let autoplay = self.discord_setting("gif_auto_play", true);
         let mut action = None;
         let mut played = Vec::new();
+        let mut folder_prefs_dirty = false;
         {
             let (Some(g), Some(p)) = (self.gif_picker.as_mut(), self.compose.expression.as_mut()) else { return };
             let favs = self.compose.frecency.as_ref();
@@ -1368,15 +1369,77 @@ impl RustCord {
                     None if frecency_busy => spinner_in(&mut bui, body),
                     None => centred_note(ui, t, body, crate::i18n::tr("Couldn't load your favourite GIFs.")),
                     Some(f) => {
+                        // GIF Favorites Folders chip bar (All + custom folders + quick create).
+                        let folder_buf_id = egui::Id::new("aircord_gif_new_folder");
+                        let mut new_folder = ui.ctx().data(|d| d.get_temp::<String>(folder_buf_id).unwrap_or_default());
+                        let mut folder_changed = false;
+                        bui.horizontal_wrapped(|ui| {
+                            if ui.selectable_label(self.prefs.active_gif_folder.is_none(), "All").clicked() {
+                                self.prefs.active_gif_folder = None;
+                                folder_changed = true;
+                            }
+                            let names: Vec<String> = self.prefs.gif_folders.keys().cloned().collect();
+                            for name in names {
+                                let selected = self.prefs.active_gif_folder.as_deref() == Some(name.as_str());
+                                let count = self.prefs.gif_folders.get(&name).map_or(0, Vec::len);
+                                if ui.selectable_label(selected, format!("{name} ({count})")).clicked() {
+                                    self.prefs.active_gif_folder = Some(name);
+                                    folder_changed = true;
+                                }
+                            }
+                            ui.add(egui::TextEdit::singleline(&mut new_folder).hint_text("+ Folder").desired_width(76.0));
+                            if ui.small_button("+").clicked() && !new_folder.trim().is_empty() {
+                                let name = new_folder.trim().to_string();
+                                self.prefs.gif_folders.entry(name.clone()).or_default();
+                                self.prefs.active_gif_folder = Some(name);
+                                new_folder.clear();
+                                folder_changed = true;
+                            }
+                        });
+                        ui.ctx().data_mut(|d| d.insert_temp(folder_buf_id, new_folder));
+                        if folder_changed {
+                            folder_prefs_dirty = true;
+                        }
+                        if let Some(active_name) = self.prefs.active_gif_folder.clone() {
+                            bui.horizontal(|ui| {
+                                if ui.small_button("Add All Shown to Folder").clicked() {
+                                    let entry = self.prefs.gif_folders.entry(active_name.clone()).or_default();
+                                    for g in &f.favorite_gifs {
+                                        if !entry.contains(&g.url) {
+                                            entry.push(g.url.clone());
+                                        }
+                                    }
+                                    folder_prefs_dirty = true;
+                                }
+                                if ui.small_button("Delete Folder").clicked() {
+                                    self.prefs.gif_folders.remove(&active_name);
+                                    self.prefs.active_gif_folder = None;
+                                    folder_prefs_dirty = true;
+                                }
+                            });
+                        }
+                        bui.add_space(4.0);
+                        let active_urls = self
+                            .prefs
+                            .active_gif_folder
+                            .as_deref()
+                            .and_then(|name| self.prefs.gif_folders.get(name));
                         let q = p.favourites_search.trim().to_lowercase();
                         let tiles: Vec<Tile> = f
                             .favorite_gifs
                             .iter()
+                            .filter(|g| active_urls.is_none_or(|urls| urls.contains(&g.url)))
                             .filter(|g| q.is_empty() || g.url.to_lowercase().contains(&q) || g.src.to_lowercase().contains(&q))
                             .map(Tile::from_favourite)
                             .collect();
                         if tiles.is_empty() {
-                            let note = if q.is_empty() { crate::i18n::tr("No favourites yet: hover a GIF and click its star.") } else { crate::i18n::tr("No favourites match that search.") };
+                            let note = if active_urls.is_some() {
+                                crate::i18n::tr("This folder is empty — click \"Add All Shown to Folder\" or switch to All.")
+                            } else if q.is_empty() {
+                                crate::i18n::tr("No favourites yet: hover a GIF and click its star.")
+                            } else {
+                                crate::i18n::tr("No favourites match that search.")
+                            };
                             centred_note(ui, t, body, note);
                         } else {
                             masonry(&mut bui, t, "favourites", &tiles, favs, autoplay, &mut action, &mut played);
@@ -1400,6 +1463,9 @@ impl RustCord {
             }
         }
 
+        if folder_prefs_dirty {
+            self.save_prefs();
+        }
         // Remember what was shown, to let it all go when the picker closes
         // (clips that scroll away give their frames back by themselves).
         if let Some(g) = self.gif_picker.as_mut() {

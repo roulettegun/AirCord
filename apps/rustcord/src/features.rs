@@ -914,6 +914,57 @@ pub struct LocalPrefs {
     pub hide_blocked_messages: bool,
     /// Start AirCord with Ghost Mode enabled on launch.
     pub ghost_mode_on_startup: bool,
+    /// Message grouping window in minutes (default 5; Discord classic is 7).
+    #[serde(default = "default_group_gap_minutes")]
+    pub group_gap_minutes: u8,
+    /// Keep a high bitrate floor during static screenshare scenes so text stays sharp.
+    pub sharp_static_stream: bool,
+    /// Built-in 5-band voice EQ & audio effects (microphone and output).
+    pub mic_eq_enabled: bool,
+    pub mic_eq_gains: [f32; 5],
+    pub mic_eq_compressor: bool,
+    #[serde(default = "default_noise_gate_db")]
+    pub mic_noise_gate_db: f32,
+    pub out_eq_enabled: bool,
+    pub out_eq_gains: [f32; 5],
+    pub out_eq_compressor: bool,
+    /// GIF Favorites custom folders: folder name -> list of favorited GIF URLs.
+    #[serde(default)]
+    pub gif_folders: std::collections::BTreeMap<String, Vec<String>>,
+    /// Active GIF Favorites folder filter (`None` = All).
+    #[serde(default)]
+    pub active_gif_folder: Option<String>,
+    /// Saved Window Profiles (Gaming, Chatting, Streaming, plus custom).
+    #[serde(default = "default_window_profiles")]
+    pub window_profiles: Vec<WindowProfile>,
+    /// Opt-in User Panel polish toggles.
+    pub hide_user_panel_buttons: bool,
+    pub animated_user_panel_icons: bool,
+    pub flicker_settings_icon: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct WindowProfile {
+    pub name: String,
+    pub zen_mode: bool,
+    pub compact: bool,
+    pub zoom: f32,
+}
+
+fn default_window_profiles() -> Vec<WindowProfile> {
+    vec![
+        WindowProfile { name: "Gaming".into(), zen_mode: true, compact: true, zoom: 0.95 },
+        WindowProfile { name: "Chatting".into(), zen_mode: false, compact: false, zoom: 1.0 },
+        WindowProfile { name: "Streaming".into(), zen_mode: true, compact: false, zoom: 1.05 },
+    ]
+}
+
+fn default_noise_gate_db() -> f32 {
+    -65.0
+}
+
+fn default_group_gap_minutes() -> u8 {
+    5
 }
 
 /// What you picked in a forum's Sort & View menu (None: the forum's default).
@@ -1076,6 +1127,21 @@ impl Default for LocalPrefs {
             skip_external_link_warning: false,
             hide_blocked_messages: false,
             ghost_mode_on_startup: false,
+            group_gap_minutes: 5,
+            sharp_static_stream: false,
+            mic_eq_enabled: false,
+            mic_eq_gains: [0.0; 5],
+            mic_eq_compressor: false,
+            mic_noise_gate_db: -65.0,
+            out_eq_enabled: false,
+            out_eq_gains: [0.0; 5],
+            out_eq_compressor: false,
+            gif_folders: Default::default(),
+            active_gif_folder: None,
+            window_profiles: default_window_profiles(),
+            hide_user_panel_buttons: false,
+            animated_user_panel_icons: false,
+            flicker_settings_icon: false,
         }
     }
 }

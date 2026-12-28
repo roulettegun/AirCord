@@ -1245,6 +1245,13 @@ impl RustCord {
                 });
                 ui.add_space(16.0);
                 checkbox(ui, t, &mut d.spoiler, "Mark as spoiler");
+                let mut open_editor = false;
+                if upload.is_image {
+                    ui.add_space(10.0);
+                    if Button::secondary("Edit Screenshot (Crop / Annotate / Blur)").show(ui, t).clicked() {
+                        open_editor = true;
+                    }
+                }
                 ui.add_space(20.0);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let base = d.name.trim().trim_start_matches("SPOILER_");
@@ -1253,6 +1260,10 @@ impl RustCord {
                         || (valid && name.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)));
                     cancel = Button::secondary("Cancel").show(ui, t).clicked();
                 });
+                if open_editor {
+                    cancel = true;
+                    ctx.data_mut(|data| data.insert_temp(egui::Id::new("open_screenshot_editor_req"), (d.channel, d.uri.clone())));
+                }
             });
             if open && !cancel && !save {
                 self.compose.upload_edit = Some(d);

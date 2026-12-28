@@ -13,9 +13,21 @@
 //! test takes about a second.
 use std::{
     net::SocketAddr,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
     time::{Duration, Instant},
 };
+
+/// Process-wide snapshot of the latest measured voice region pings `(region, rtt_ms)`
+/// so Voice Diagnostics can display a live comparison table without owning `Regions`.
+static LATEST_REGION_PINGS: OnceLock<Mutex<Vec<(String, Option<u32>)>>> = OnceLock::new();
+
+pub fn latest_region_pings() -> Vec<(String, Option<u32>)> {
+    LATEST_REGION_PINGS
+        .get_or_init(|| Mutex::new(Vec::new()))
+        .lock()
+        .map(|v| v.clone())
+        .unwrap_or_default()
+}
 
 const LIST_URL: &str = "https://latency.discord.media/rtc?v=2";
 /// The desktop app re-fetches the list this often (360 minutes).
@@ -94,6 +106,13 @@ async fn refresh(state: &Mutex<State>, client: &reqwest::Client) {
         return;
     }
     let ranked = voice::rank_regions(&list).await;
+    let snapshot: Vec<(String, Option<u32>)> = ranked
+        .iter()
+        .map(|r| (r.region.clone(), r.rtt.map(|d| d.as_millis() as u32)))
+        .collect();
+    if let Ok(mut guard) = LATEST_REGION_PINGS.get_or_init(|| Mutex::new(Vec::new())).lock() {
+        *guard = snapshot;
+    }
     // Only regions that answered go to Discord: one that didn't is no preference.
     let measured: Vec<String> = ranked
         .iter()

@@ -47,6 +47,8 @@ pub enum UiAction {
     /// An invite card's Go to Server / Joined / Send a Message.
     InviteGo(String),
     Reveal(Id, usize),
+    /// Re-hide a revealed spoiler attachment or embed without leaving the channel.
+    HideSpoiler(Id, usize),
     LoadOlder(Id),
     /// The next page below history a jump loaded.
     LoadNewer(Id),
@@ -2207,6 +2209,9 @@ impl RustCord {
             UiAction::Reveal(id, k) => {
                 self.reveal(id, k);
             }
+            UiAction::HideSpoiler(id, k) => {
+                self.hide_spoiler(id, k);
+            }
             UiAction::LoadOlder(ch) => self.load_older(ch),
             UiAction::LoadNewer(ch) => self.load_newer(ch),
             UiAction::JumpToPresent(ch) => self.scroll_to_present(ch),
@@ -3266,15 +3271,9 @@ impl RustCord {
                             continue;
                         }
                     }
-                    let grouped = !new_day
-                        && !unread_here
-                        && prev.is_some_and(|p| {
-                            p.author.id == m.author.id
-                                && m.id.timestamp_ms().saturating_sub(p.id.timestamp_ms()) < 7 * 60_000
-                                && m.kind == 0
-                                && !m.is_forward()
-                                && is_regular(p)
-                        });
+                    let gap_ms = (self.prefs.group_gap_minutes.clamp(1, 30) as u64) * 60_000;
+                    let me_id = self.store.me.as_ref().map(|u| u.id);
+                    let grouped = should_group_messages(prev, m, new_day, unread_here, me_id, gap_ms);
                     let y = ui.cursor().top() - origin;
                     if y >= viewport.bottom() && gone_look.is_none() {
                         below += 1;
@@ -4333,6 +4332,9 @@ impl RustCord {
             let poster = format!("{proxy}{}format=webp&width={}&height={}", if proxy.contains('?') { '&' } else { '?' }, w as u32, h as u32);
             let rect = self.video_box(ui, &a.url, Some(&poster), vec2(w.max(150.0), h.max(80.0)), 8.0, actions);
             self.video_save_button(ui, rect, &a.url);
+            if a.filename.starts_with("SPOILER_") {
+                self.spoiler_rehide_button(ui, rect, (a.id, 0), actions);
+            }
         } else if let (Some(waveform), Some(secs)) = (&a.waveform, a.duration_secs) {
             self.voice_message_card(ui, a, waveform, secs, actions);
         } else if crate::audio::is_audio(&a.filename, a.content_type.as_deref()) {
@@ -4353,6 +4355,9 @@ impl RustCord {
                 actions.push(open(a));
             }
             self.gif_star(ui, r.rect, r.id, || super::gif_star::StarGif::of_attachment(a), actions);
+            if a.filename.starts_with("SPOILER_") {
+                self.spoiler_rehide_button(ui, r.rect, (a.id, 0), actions);
+            }
             let r = r.on_hover_cursor(CursorIcon::PointingHand);
             if let Some(tip) = self.filename_tip(a) {
                 r.on_hover_text(tip);
@@ -4459,6 +4464,8 @@ impl RustCord {
             }
             if sens.shown {
                 self.sensitive_eye(ui, rect, &sens, actions);
+            } else if a.filename.starts_with("SPOILER_") {
+                self.spoiler_rehide_button(ui, rect, (a.id, 0), actions);
             }
         }
     }
@@ -8330,8 +8337,10 @@ impl RustCord {
             });
         });
         for a in actions {
-            if let UiAction::Reveal(id, k) = a {
-                self.reveal(id, k);
+            match a {
+                UiAction::Reveal(id, k) => self.reveal(id, k),
+                UiAction::HideSpoiler(id, k) => self.hide_spoiler(id, k),
+                _ => {}
             }
         }
         if closed {
@@ -8544,6 +8553,76 @@ mod tests {
         }
         assert!((60.0..300.0).contains(&offset), "offset after jumping: {offset}");
     }
+
+    #[test]
+    fn pending_message_groups_without_false_gap() {
+        let now_ms = 1_770_000_000_000_u64;
+        let prev = Message {
+            id: Id::from_timestamp_ms(now_ms - 15_000),
+            author: discord::model::User { id: Id(42), ..Default::default() },
+            timestamp: chrono::DateTime::from_timestamp_millis((now_ms - 15_000) as i64).unwrap().to_rfc3339(),
+            kind: 0,
+            ..Default::default()
+        };
+        // Optimistic local message with a clock-skewed nonce ID that would look
+        // >7 min ahead by snowflake alone, plus unread_here=true for self.
+        let mut pending = Message {
+            id: Id::from_timestamp_ms(now_ms + 600_000),
+            author: discord::model::User { id: Id(42), ..Default::default() },
+            timestamp: chrono::DateTime::from_timestamp_millis(now_ms as i64).unwrap().to_rfc3339(),
+            kind: 0,
+            ..Default::default()
+        };
+        pending.meta.pending = true;
+        assert!(should_group_messages(Some(&prev), &pending, false, true, Some(Id(42)), 5 * 60_000));
+
+        // A message 6 minutes later separates under a 5-minute window, but groups under 7 minutes.
+        let later = Message {
+            id: Id::from_timestamp_ms(now_ms + 6 * 60_000),
+            author: discord::model::User { id: Id(42), ..Default::default() },
+            timestamp: chrono::DateTime::from_timestamp_millis((now_ms + 6 * 60_000) as i64).unwrap().to_rfc3339(),
+            kind: 0,
+            ..Default::default()
+        };
+        assert!(!should_group_messages(Some(&prev), &later, false, false, Some(Id(42)), 5 * 60_000));
+        assert!(should_group_messages(Some(&prev), &later, false, false, Some(Id(42)), 7 * 60_000));
+    }
+}
+
+/// Effective timestamp in Unix ms for grouping: uses parsed RFC3339 `timestamp`
+/// for pending/optimistic messages (or zero IDs) so local nonces never cause a
+/// false gap before the gateway echo arrives.
+fn message_timestamp_ms(m: &Message) -> u64 {
+    if m.meta.pending || m.id.0 == 0 {
+        if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(&m.timestamp) {
+            return dt.timestamp_millis().max(0) as u64;
+        }
+    }
+    m.id.timestamp_ms()
+}
+
+fn should_group_messages(
+    prev: Option<&Message>,
+    m: &Message,
+    new_day: bool,
+    unread_here: bool,
+    me_id: Option<Id>,
+    gap_ms: u64,
+) -> bool {
+    if new_day {
+        return false;
+    }
+    // Never break grouping on our own newly sent message due to a stale unread marker.
+    if unread_here && me_id != Some(m.author.id) {
+        return false;
+    }
+    prev.is_some_and(|p| {
+        p.author.id == m.author.id
+            && message_timestamp_ms(m).saturating_sub(message_timestamp_ms(p)) < gap_ms
+            && m.kind == 0
+            && !m.is_forward()
+            && is_regular(p)
+    })
 }
 
 /// One typist in the "… is typing…" line painted with Rencord's TypingTweaks:
