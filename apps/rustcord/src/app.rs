@@ -4770,6 +4770,12 @@ impl RustCord {
         self.start_slowmode(channel);
 
         let reply = self.reply.take().filter(|r| r.channel == channel);
+        let content = if voice.is_none() && !self.prefs.snippets.trim().is_empty() {
+            let map = crate::snippets::parse_snippets(&self.prefs.snippets);
+            crate::snippets::expand_snippet(&content, &map).unwrap_or(content)
+        } else {
+            content
+        };
         let mut out = OutgoingMessage {
             channel_id: channel,
             content,
@@ -5050,6 +5056,31 @@ impl RustCord {
         self.last_split_channel = Some(left);
         self.ensure_loaded(right);
         self.ensure_loaded(left);
+    }
+
+    /// Export all loaded messages in the active channel/DM to HTML, Markdown, or JSON.
+    pub fn export_current_chat(&mut self, fmt: crate::chat_export::ExportFormat) {
+        let Some(ch) = self.current_channel else {
+            self.toast("Open a channel or DM first to export.", true);
+            return;
+        };
+        let Some(cm) = self.store.messages.get(&ch) else {
+            self.toast("No loaded messages in this channel to export.", true);
+            return;
+        };
+        let name = self
+            .store
+            .channels
+            .get(&ch)
+            .map(crate::store::Store::channel_label)
+            .unwrap_or_else(|| format!("channel-{}", ch.0));
+        match crate::chat_export::write_export(&name, &cm.list, fmt) {
+            Ok(path) => {
+                let fname = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                self.toast(format!("Exported {} messages to AirCord-Exports/{fname}", cm.list.len()), false);
+            }
+            Err(e) => self.toast(e, true),
+        }
     }
 
     pub fn maybe_send_typing(&mut self, channel: Id) {

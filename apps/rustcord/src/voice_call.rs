@@ -894,7 +894,7 @@ impl VoiceUi {
         self.prefs.disabled_videos.contains(&user.0)
     }
 
-    /// What the call plays them at (0.0–2.0): their volume, or 0 while muted for you.
+    /// What the call plays them at (0.0–4.0): their volume, or 0 while muted for you.
     pub fn playback_gain(&self, user: Id) -> f32 {
         if self.locally_muted(user) {
             0.0
@@ -1228,9 +1228,9 @@ impl RustCord {
         }
     }
 
-    /// Set someone's "User Volume" (percent); applied to the call at once, saved on `save`.
+    /// Set someone's "User Volume" (percent, 0–400% with BetterVolume); applied to the call at once, saved on `save`.
     pub fn set_user_volume(&mut self, user: Id, percent: f32, save: bool) {
-        let percent = percent.clamp(0.0, 200.0);
+        let percent = percent.clamp(0.0, 400.0);
         if (percent - 100.0).abs() < 0.5 {
             self.voice_ui.prefs.user_volumes.remove(&user.0);
         } else {

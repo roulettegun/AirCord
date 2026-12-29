@@ -324,5 +324,106 @@ impl RustCord {
             self.prefs.flicker_settings_icon = v;
             self.save_prefs();
         }
+
+        section(ui, t, 6, "Chat Export, Declutter & Snippets");
+        note(
+            ui,
+            t,
+            "Export loaded messages in the active channel or DM to ~/Downloads/AirCord-Exports/. BetterVolume (0–400% with soft-limiter) is active on all user volume sliders.",
+        );
+        ui.horizontal_wrapped(|ui| {
+            for fmt in [
+                crate::chat_export::ExportFormat::Html,
+                crate::chat_export::ExportFormat::Markdown,
+                crate::chat_export::ExportFormat::Json,
+            ] {
+                if ui.button(format!("Export {}", fmt.label())).clicked() {
+                    self.export_current_chat(fmt);
+                }
+            }
+        });
+        ui.add_space(6.0);
+        if let Some(v) = toggle_row(
+            ui,
+            t,
+            "Hide Nitro upsells & Shop tabs",
+            "Remove Nitro promotional tabs and Shop entries from the Home sidebar.",
+            self.prefs.hide_nitro_upsells,
+        ) {
+            self.prefs.hide_nitro_upsells = v;
+            self.save_prefs();
+        }
+        if let Some(v) = toggle_row(
+            ui,
+            t,
+            "Hide Nitro Gift button in composer",
+            "Remove the Gift button from the message input bar for a cleaner composer.",
+            self.prefs.hide_gift_button,
+        ) {
+            self.prefs.hide_gift_button = v;
+            self.save_prefs();
+        }
+        if let Some(v) = toggle_row(
+            ui,
+            t,
+            "Hide Quests tab",
+            "Hide Discord Quests entries from the sidebar.",
+            self.prefs.hide_quests_tab,
+        ) {
+            self.prefs.hide_quests_tab = v;
+            self.save_prefs();
+        }
+        if let Some(v) = toggle_row(
+            ui,
+            t,
+            "Hide Server / Clan tags in chat",
+            "Hide guild clan tag pills next to usernames in chat messages.",
+            self.prefs.hide_clan_tags,
+        ) {
+            self.prefs.hide_clan_tags = v;
+            self.save_prefs();
+        }
+        ui.add_space(6.0);
+        ui.label(egui::RichText::new("Quick Message Snippets (`/s <trigger>` — one `trigger => text` per line)").size(12.5).color(t.text_muted));
+        if ui
+            .add(egui::TextEdit::multiline(&mut self.prefs.snippets).code_editor().desired_rows(3).desired_width(f32::INFINITY))
+            .changed()
+        {
+            self.save_prefs();
+        }
+
+        section(ui, t, 7, "Custom Notification Sound & Privacy Shield");
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new("Custom Alert Audio Path").size(12.5).color(t.text_muted));
+            if ui
+                .add(egui::TextEdit::singleline(&mut self.prefs.custom_notification_sound).hint_text("/path/to/alert.wav or .mp3 (leave empty for default)").desired_width(240.0))
+                .changed()
+            {
+                self.save_prefs();
+            }
+            if ui.button("Test").clicked() {
+                self.voice_cue(crate::audio::Cue::Message);
+            }
+        });
+        if let Some(v) = toggle_row(
+            ui,
+            t,
+            "Privacy & Telemetry Shield",
+            "Block Discord analytics, `/science`, and crash telemetry requests cleanly at the client layer.",
+            self.prefs.block_telemetry,
+        ) {
+            self.prefs.block_telemetry = v;
+            self.save_prefs();
+        }
+        if let Some(v) = toggle_row(
+            ui,
+            t,
+            "Disable background process scanning",
+            "Prevent background game/process detection for maximum privacy and zero idle wakeups.",
+            self.prefs.disable_process_scan,
+        ) {
+            self.prefs.disable_process_scan = v;
+            self.save_prefs();
+        }
     }
 }

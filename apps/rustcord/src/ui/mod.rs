@@ -592,12 +592,17 @@ impl RustCord {
             // the channel (see `split_grip`); its last drag is read here so
             // that the panel follows the pointer in the same frame.
             let right = ctx.available_rect().right();
-            let mut width = ctx.data(|d| d.get_temp::<f32>(split_grip_id())).unwrap_or(450.0);
+            let mut width = ctx.data(|d| d.get_temp::<f32>(split_grip_id())).unwrap_or(self.prefs.split_width.max(360.0));
+            let mut dragged = false;
             if let Some(p) = ctx.read_response(split_grip_id()).filter(|r| r.dragged()).and_then(|r| r.interact_pointer_pos()) {
                 width = right - p.x;
+                dragged = true;
             }
-            let width = width.clamp(450.0, most);
+            let width = width.clamp(360.0, most);
             ctx.data_mut(|d| d.insert_temp(split_grip_id(), width));
+            if dragged && (self.prefs.split_width - width).abs() > 2.0 {
+                self.prefs.split_width = width;
+            }
             let panel = SidePanel::right("thread_split")
                 .exact_width(width)
                 .resizable(false)

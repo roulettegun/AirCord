@@ -738,7 +738,7 @@ impl RustCord {
                                 }
                                 separator(ui, &t);
                                 let mut v = vol;
-                                let (changed, done) = slider_row(ui, &t, egui::Id::new(("vm_user_vol", uid.0)), "User Volume", &mut v, 200.0);
+                                let (changed, done) = slider_row(ui, &t, egui::Id::new(("vm_user_vol", uid.0)), "User Volume", &mut v, 400.0);
                                 if changed || done {
                                     acts.push(Act::UserVolume(uid, v, done));
                                 }

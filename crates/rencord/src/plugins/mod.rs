@@ -5,6 +5,7 @@ mod always_trust;
 mod anonymise_file_names;
 pub mod better_folders;
 pub mod better_gif_picker;
+pub mod call_idle_off;
 mod better_nsfw_tag;
 mod clear_urls;
 mod compress_to_fit;
@@ -42,6 +43,7 @@ pub use always_trust::AlwaysTrust;
 pub use anonymise_file_names::AnonymiseFileNames;
 pub use better_folders::BetterFolders;
 pub use better_gif_picker::BetterGifPicker;
+pub use call_idle_off::CallIdleOff;
 pub use better_nsfw_tag::BetterNsfwTag;
 pub use clear_urls::ClearUrls;
 pub use compress_to_fit::CompressToFit;
@@ -110,6 +112,7 @@ pub fn builtin() -> Vec<Box<dyn Plugin>> {
         Box::new(BetterFolders),
         Box::new(NoPendingCount),
         Box::new(BetterGifPicker),
+        Box::new(CallIdleOff),
         Box::new(ShowHiddenChannels),
         Box::new(FakeNitro),
         Box::new(FakeVoice),

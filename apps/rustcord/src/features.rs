@@ -941,6 +941,32 @@ pub struct LocalPrefs {
     pub hide_user_panel_buttons: bool,
     pub animated_user_panel_icons: bool,
     pub flicker_settings_icon: bool,
+    /// Persisted Split View secondary pane width (px).
+    #[serde(default = "default_split_width")]
+    pub split_width: f32,
+    /// Anti-bloat UI Declutter toggles.
+    pub hide_nitro_upsells: bool,
+    pub hide_gift_button: bool,
+    pub hide_quests_tab: bool,
+    pub hide_clan_tags: bool,
+    /// Reusable `/s <trigger>` quick message snippets (`trigger => body` per line).
+    #[serde(default = "default_snippets")]
+    pub snippets: String,
+    /// Optional path to a custom local notification sound (`.wav`/`.mp3`/`.ogg`).
+    #[serde(default)]
+    pub custom_notification_sound: String,
+    /// Privacy & Telemetry Shield toggles.
+    #[serde(default = "default_true")]
+    pub block_telemetry: bool,
+    pub disable_process_scan: bool,
+}
+
+fn default_split_width() -> f32 {
+    450.0
+}
+
+fn default_snippets() -> String {
+    "brb => Be right back!\ngg => Good game!".into()
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -1142,6 +1168,15 @@ impl Default for LocalPrefs {
             hide_user_panel_buttons: false,
             animated_user_panel_icons: false,
             flicker_settings_icon: false,
+            split_width: 450.0,
+            hide_nitro_upsells: false,
+            hide_gift_button: false,
+            hide_quests_tab: false,
+            hide_clan_tags: false,
+            snippets: default_snippets(),
+            custom_notification_sound: String::new(),
+            block_telemetry: true,
+            disable_process_scan: false,
         }
     }
 }
