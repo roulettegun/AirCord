@@ -4782,6 +4782,7 @@ impl RustCord {
         };
         let Some(updater) = &mut self.updater else {
             open_releases(ui, t);
+            changelog_section(ui, t);
             return;
         };
         if installed {
@@ -4797,6 +4798,7 @@ impl RustCord {
             }
             if !updater.enabled() {
                 open_releases(ui, t);
+                changelog_section(ui, t);
                 return;
             }
         }
@@ -4822,6 +4824,70 @@ impl RustCord {
             }
         }
         open_releases(ui, t);
+        changelog_section(ui, t);
+    }
+}
+
+/// Built-in release history rendered under Settings → About.
+fn changelog_section(ui: &mut Ui, t: &Theme) {
+    const RELEASES: &[(&str, &str, &[&str])] = &[
+        (
+            "v0.7.0",
+            "Split View, Chat Export, BetterVolume 400%, Snippets & Privacy Shield",
+            &[
+                "Split View dual-pane chat (Cmd/Ctrl+\\ toggle, Cmd/Ctrl+Shift+\\ swap) with persisted divider width.",
+                "One-click Chat & DM Exporter to Standalone Dark HTML, Markdown (.md), and JSON (.json).",
+                "BetterVolume: boost quiet users up to 400% with soft-knee limiter clipping protection.",
+                "UI Declutter toggles (hide Nitro upsells/Shop, Gift button, Quests tab, and Clan tags).",
+                "Quick Message Snippets (/s <trigger>) and native CallIdleOff plugin (62 built-in plugins).",
+                "Custom notification sound path + Privacy & Telemetry Shield and in-app Changelog.",
+            ],
+        ),
+        (
+            "v0.6.0",
+            "Mega Update: Chat Polish, Go Live Zoom, FakeVoice, 5-Band EQ & Visual Theme Editor",
+            &[
+                "Auto-re-hide spoilers on channel switch + corner re-spoiler button, 5/7-min message grouping fix, hierarchical TextReplace, and emoticon auto-conversion.",
+                "Cursor-anchored scroll-wheel zoom in Go Live streams, Exit Full Screen button, Keep Static Scenes Sharp, and screenshare audio latency fix.",
+                "Native FakeVoice plugin (instant op 4 Fake Mute/Deafen + floating panel + EN/PT-BR/ID/ES guide) & 15 new Vencord plugin ports.",
+                "Zero-allocation 5-band biquad Voice EQ (Mic & Output) + live Jitter/Packet Loss & Voice Region Comparison diagnostics.",
+                "Expanded CSS theme token compatibility + full Visual Theme Editor (.theme.css & JSON export/import).",
+                "Built-in Screenshot Editor (Crop/Pen/Arrow/Box/Blur), GIF Favorites Folders, Window Profiles, and opt-in User Panel micro-animations.",
+            ],
+        ),
+        (
+            "v0.5.3",
+            "Cross-OS Badges, Flash Image Loading & QR Login Fix",
+            &[
+                "Live cross-user AirCord badge registry across macOS, Windows, and Linux.",
+                "WebP CDN acceleration, 40x HTTP/2 media concurrency, and proactive prefetching.",
+                "Fixed QR code login remote-auth-gateway close race and universal Linux disk images (.iso, .AppImage, .pkg.tar.zst, .deb, .rpm).",
+            ],
+        ),
+    ];
+
+    divider(ui, t);
+    subheading(ui, t, "Changelog");
+    note(ui, t, "Recent AirCord releases across macOS, Windows, and Linux.");
+    ui.add_space(4.0);
+    for (idx, &(ver, headline, bullets)) in RELEASES.iter().enumerate() {
+        CollapsingHeader::new(
+            RichText::new(format!("{ver}  —  {headline}"))
+                .font(bold_font(13.5))
+                .color(if idx == 0 { t.accent } else { t.header_primary }),
+        )
+        .id_salt(("about_changelog", ver))
+        .default_open(idx == 0)
+        .show(ui, |ui| {
+            ui.add_space(2.0);
+            for item in bullets {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("•").color(t.accent));
+                    ui.label(RichText::new(*item).size(12.5).color(t.text_normal));
+                });
+            }
+            ui.add_space(4.0);
+        });
     }
 }
 
